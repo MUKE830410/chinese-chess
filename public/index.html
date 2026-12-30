@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>中国象棋大作业</title>
-    <link rel="stylesheet" href="/styles.css?v=3" />
+    <link rel="stylesheet" href="/styles.css?v=4" />
   </head>
   <body>
     <header class="topbar">
@@ -12,7 +12,7 @@
         <p class="eyebrow">中国象棋大作业</p>
         <h1>中国象棋</h1>
       </div>
-      <div class="mode-pill">本地双人</div>
+      <div id="mode-pill" class="mode-pill">本地双人</div>
     </header>
 
     <main class="game-layout">
@@ -20,6 +20,7 @@
         <div class="board-toolbar">
           <button id="new-game" type="button">新局</button>
           <button id="restart-game" type="button">重开</button>
+          <button id="undo-move" type="button" hidden>悔棋</button>
           <button id="resign-game" type="button" class="danger">认输</button>
         </div>
 
@@ -44,6 +45,30 @@
           </div>
           <p id="status-detail" class="status-detail"></p>
 
+          <div class="mode-controls">
+            <div class="mode-switch">
+              <button id="mode-local" type="button" class="active">本地双人</button>
+              <button id="mode-ai" type="button">人机对战</button>
+            </div>
+            <div id="ai-options" class="ai-options" hidden>
+              <label class="field">
+                难度
+                <select id="difficulty-select">
+                  <option value="easy">初级</option>
+                  <option value="medium" selected>中级</option>
+                  <option value="hard">高级</option>
+                </select>
+              </label>
+              <label class="field">
+                我执
+                <select id="human-side-select">
+                  <option value="w">红方（先手）</option>
+                  <option value="b">黑方（后手）</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
           <div class="clocks">
             <div id="clock-w" class="clock">
               <span class="clock-label">红方</span>
@@ -54,7 +79,8 @@
               <span id="time-b" class="clock-time">10:00</span>
             </div>
           </div>
-          <p class="hint">每方 10 分钟包干；剩余不足 30 秒高亮。</p>
+          <p class="hint">每方 10 分钟包干；第一步走后开始计时，剩余不足 30 秒高亮。</p>
+          <p id="ai-info" class="hint ai-info"></p>
         </section>
 
         <section class="panel moves-panel">
@@ -79,6 +105,6 @@
       </div>
     </div>
 
-    <script type="module" src="/app.js?v=3"></script>
+    <script type="module" src="/app.js?v=4"></script>
   </body>
 </html>

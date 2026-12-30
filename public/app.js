@@ -5,6 +5,7 @@ import {
   pieceType,
   squareToCoord,
 } from '/shared/rules.js';
+import { DIFFICULTY_LEVELS, findBestMove } from '/shared/engine.js';
 
 const TIME_CONTROL_SECONDS = 10 * 60;
 const LOW_TIME_SECONDS = 30;
@@ -21,13 +22,21 @@ const reviewBarEl = document.querySelector('#review-bar');
 const backToLiveButton = document.querySelector('#back-to-live');
 const newGameButton = document.querySelector('#new-game');
 const restartGameButton = document.querySelector('#restart-game');
+const undoMoveButton = document.querySelector('#undo-move');
 const resignGameButton = document.querySelector('#resign-game');
+const modePillEl = document.querySelector('#mode-pill');
+const modeLocalButton = document.querySelector('#mode-local');
+const modeAiButton = document.querySelector('#mode-ai');
+const aiOptionsEl = document.querySelector('#ai-options');
+const difficultySelect = document.querySelector('#difficulty-select');
+const humanSideSelect = document.querySelector('#human-side-select');
 const statusChipEl = document.querySelector('#status-chip');
 const statusDetailEl = document.querySelector('#status-detail');
 const clockWEl = document.querySelector('#clock-w');
 const clockBEl = document.querySelector('#clock-b');
 const timeWEl = document.querySelector('#time-w');
 const timeBEl = document.querySelector('#time-b');
+const aiInfoEl = document.querySelector('#ai-info');
 const moveListEl = document.querySelector('#move-list');
 const resultModalEl = document.querySelector('#result-modal');
 const resultTextEl = document.querySelector('#result-text');
@@ -46,6 +55,14 @@ let clocks = { w: TIME_CONTROL_SECONDS, b: TIME_CONTROL_SECONDS };
 let clockStarted = false;
 let lastTick = 0;
 let resultShown = false;
+let mode = 'local';
+let difficulty = 'medium';
+let humanSide = 'w';
+let aiSide = 'b';
+let aiThinking = false;
+let aiTimeoutId = null;
+let aiToken = 0;
+let aiInfo = '';
 
 function isReviewing() {
   return reviewIndex !== null;
@@ -57,6 +74,29 @@ function displayedState() {
 
 function displayedStatus() {
   return isReviewing() ? game.statusHistory[reviewIndex] : lastStatus;
+}
+
+function isAiMode() {
+  return mode === 'ai';
+}
+
+function humanMoveCount() {
+  return game.moveHistory.filter((move) => move.color === humanSide).length;
+}
+
+function readAiSettings() {
+  difficulty = difficultySelect.value;
+  humanSide = humanSideSelect.value;
+  aiSide = humanSide === 'w' ? 'b' : 'w';
+}
+
+function cancelAiThinking() {
+  aiToken += 1;
+  if (aiTimeoutId !== null) {
+    window.clearTimeout(aiTimeoutId);
+    aiTimeoutId = null;
+  }
+  aiThinking = false;
 }
 
 function squarePosition(square) {
@@ -265,6 +305,7 @@ function describeStatus(status, turn, reviewing) {
 function renderBoard() {
   const state = displayedState();
   const reviewing = isReviewing();
+  const readonly = reviewing || (isAiMode() && aiThinking);
   const lastMove = reviewing
     ? reviewIndex > 0
       ? game.moveHistory[reviewIndex - 1]
@@ -273,7 +314,7 @@ function renderBoard() {
       ? game.moveHistory[game.moveHistory.length - 1]
       : null;
 
-  boardEl.classList.toggle('read-only', reviewing);
+  boardEl.classList.toggle('read-only', readonly);
 
   for (let square = 0; square < 90; square += 1) {
     const button = squareButtons[square];
@@ -284,9 +325,9 @@ function renderBoard() {
 
     button.replaceChildren();
     button.classList.toggle('has-piece', Boolean(piece));
-    button.classList.toggle('selected', !reviewing && selectedSquare === square);
+    button.classList.toggle('selected', !readonly && selectedSquare === square);
 
-    const legal = !reviewing && legalMovesByTarget.has(square);
+    const legal = !readonly && legalMovesByTarget.has(square);
     button.classList.toggle('legal', legal);
     button.classList.toggle(
       'capture',
@@ -312,12 +353,22 @@ function renderBoard() {
       button.setAttribute('aria-label', `空位 ${coord}${reviewing ? '（回看）' : ''}`);
     }
 
-    button.setAttribute('aria-pressed', selectedSquare === square && !reviewing ? 'true' : 'false');
-    button.setAttribute('aria-disabled', reviewing ? 'true' : 'false');
+    button.setAttribute(
+      'aria-pressed',
+      selectedSquare === square && !readonly ? 'true' : 'false',
+    );
+    button.setAttribute('aria-disabled', readonly ? 'true' : 'false');
   }
 }
 
 function renderStatus() {
+  if (isAiMode() && aiThinking && lastStatus.status === 'playing') {
+    statusChipEl.textContent = '电脑思考中';
+    statusChipEl.className = 'status-chip turn';
+    statusDetailEl.textContent = '电脑正在计算着法，请稍候。';
+    return;
+  }
+
   const status = displayedStatus();
   const { turn } = displayedState();
   const info = describeStatus(status, turn, isReviewing());
@@ -385,11 +436,35 @@ function renderMoves() {
   }
 }
 
+function renderControls() {
+  const aiMode = isAiMode();
+
+  modeLocalButton.classList.toggle('active', !aiMode);
+  modeAiButton.classList.toggle('active', aiMode);
+  aiOptionsEl.hidden = !aiMode;
+  undoMoveButton.hidden = !aiMode;
+
+  modePillEl.textContent = aiMode
+    ? `人机对战 · ${DIFFICULTY_LEVELS[difficulty].label}`
+    : '本地双人';
+
+  difficultySelect.value = difficulty;
+  humanSideSelect.value = humanSide;
+
+  undoMoveButton.disabled =
+    !aiMode ||
+    lastStatus.status !== 'playing' ||
+    humanMoveCount() === 0;
+
+  aiInfoEl.textContent = aiInfo;
+}
+
 function renderAll() {
   renderBoard();
   renderStatus();
   renderClocks();
   renderMoves();
+  renderControls();
   reviewBarEl.hidden = !isReviewing();
 }
 
@@ -434,6 +509,7 @@ function settleClock() {
     game.timeout(side);
     lastStatus = game.status();
     clockStarted = false;
+    cancelAiThinking();
     selectedSquare = null;
     legalMovesByTarget.clear();
     setMessage(`${COLOR_NAMES[side]}超时，${COLOR_NAMES[oppositeColor(side)]}获胜。`);
@@ -446,6 +522,7 @@ function settleClock() {
 }
 
 function startNewGame() {
+  cancelAiThinking();
   game = new Game();
   lastStatus = game.status();
   selectedSquare = null;
@@ -455,10 +532,90 @@ function startNewGame() {
   clockStarted = false;
   lastTick = 0;
   resultShown = false;
+  aiInfo = '';
 
   hideResult();
-  setMessage('请选择红方棋子开始；第一步走后开始计时。');
+  if (isAiMode()) {
+    aiSide = humanSide === 'w' ? 'b' : 'w';
+    setMessage(
+      humanSide === 'w'
+        ? '你执红，请先走；第一步走后开始计时。'
+        : '你执黑，电脑先走；第一步走后开始计时。',
+    );
+  } else {
+    setMessage('请选择红方棋子开始；第一步走后开始计时。');
+  }
+
   renderAll();
+  scheduleAiMove();
+}
+
+function scheduleAiMove() {
+  if (!isAiMode() || aiThinking || isReviewing()) return;
+  if (lastStatus.status !== 'playing') return;
+  if (game.turn !== aiSide) return;
+
+  aiThinking = true;
+  selectedSquare = null;
+  legalMovesByTarget.clear();
+  setMessage('电脑思考中…');
+  renderAll();
+
+  const token = ++aiToken;
+  aiTimeoutId = window.setTimeout(() => {
+    aiTimeoutId = null;
+
+    if (token !== aiToken || !isAiMode() || game.turn !== aiSide) {
+      aiThinking = false;
+      renderAll();
+      return;
+    }
+
+    settleClock();
+    if (lastStatus.status !== 'playing') {
+      aiThinking = false;
+      renderAll();
+      return;
+    }
+
+    const level = DIFFICULTY_LEVELS[difficulty];
+    let timeLimitMs = level.timeLimitMs;
+
+    if (clockStarted) {
+      const remaining = clocks[aiSide] * 1000 - 200;
+      timeLimitMs = remaining < 250 ? 0 : Math.min(timeLimitMs, remaining);
+    }
+
+    let result;
+    try {
+      result = findBestMove(game.state, {
+        difficulty,
+        timeLimitMs,
+        historyKeys: game.positionKeys,
+      });
+    } catch (error) {
+      aiThinking = false;
+      setMessage(`电脑计算失败：${error.message}`);
+      renderAll();
+      return;
+    }
+
+    settleClock();
+    if (lastStatus.status !== 'playing') {
+      aiThinking = false;
+      renderAll();
+      return;
+    }
+
+    aiThinking = false;
+    if (!result.move) {
+      renderAll();
+      return;
+    }
+
+    aiInfo = `电脑：${level.label}，深度 ${result.depth}，评估 ${result.score}，用时 ${Math.max(0, Math.round(result.elapsedMs))} ms`;
+    performMove(result.move);
+  }, 100);
 }
 
 function selectSquare(square) {
@@ -499,6 +656,7 @@ function performMove(move) {
     setMessage('');
     renderAll();
     showResultIfNeeded();
+    scheduleAiMove();
   } catch (error) {
     setMessage(error.message);
   }
@@ -507,6 +665,16 @@ function performMove(move) {
 function handleSquareClick(square) {
   if (isReviewing()) {
     setMessage('正在回看历史局面，点击“返回当前局面”后才能继续走子。');
+    return;
+  }
+
+  if (aiThinking) {
+    setMessage('电脑思考中，请稍候。');
+    return;
+  }
+
+  if (isAiMode() && game.turn !== humanSide) {
+    setMessage('现在轮到电脑走棋，请稍候。');
     return;
   }
 
@@ -552,6 +720,16 @@ function handleSquareClick(square) {
 function enterReview(index) {
   if (!Number.isInteger(index) || index < 0 || index >= game.stateHistory.length) return;
 
+  if (aiThinking) {
+    setMessage('电脑思考中，暂时不能回看。');
+    return;
+  }
+
+  if (isAiMode() && lastStatus.status === 'playing' && game.turn === aiSide) {
+    setMessage('现在轮到电脑走棋，请稍候。');
+    return;
+  }
+
   if (!isReviewing()) {
     settleClock();
   }
@@ -580,6 +758,7 @@ function leaveReview() {
 
   setMessage('');
   renderAll();
+  scheduleAiMove();
 }
 
 function handleResign() {
@@ -596,9 +775,13 @@ function handleResign() {
   settleClock();
   if (lastStatus.status !== 'playing') return;
 
-  const side = game.turn;
-  if (!window.confirm(`确定${COLOR_NAMES[side]}认输吗？`)) return;
+  const side = isAiMode() ? humanSide : game.turn;
+  const prompt = isAiMode()
+    ? `确定你执${COLOR_NAMES[side]}认输吗？`
+    : `确定${COLOR_NAMES[side]}认输吗？`;
+  if (!window.confirm(prompt)) return;
 
+  cancelAiThinking();
   game.resign(side);
   lastStatus = game.status();
   clockStarted = false;
@@ -607,6 +790,119 @@ function handleResign() {
   setMessage(`${COLOR_NAMES[side]}认输，${COLOR_NAMES[oppositeColor(side)]}获胜。`);
   renderAll();
   showResultIfNeeded();
+}
+
+function handleUndo() {
+  if (!isAiMode()) return;
+  if (isReviewing()) {
+    setMessage('请先返回当前局面再悔棋。');
+    return;
+  }
+  if (lastStatus.status !== 'playing') {
+    setMessage('对局已经结束，不能悔棋。');
+    return;
+  }
+  if (humanMoveCount() === 0) {
+    setMessage('还没有可以悔棋的走子。');
+    return;
+  }
+
+  if (aiThinking) {
+    settleClock();
+    cancelAiThinking();
+    if (lastStatus.status !== 'playing') {
+      renderAll();
+      return;
+    }
+  } else {
+    settleClock();
+    if (lastStatus.status !== 'playing') {
+      renderAll();
+      return;
+    }
+  }
+
+  try {
+    if (game.turn === humanSide) {
+      game.undo();
+      game.undo();
+    } else {
+      game.undo();
+    }
+  } catch (error) {
+    setMessage(error.message);
+    return;
+  }
+
+  lastStatus = game.status();
+  selectedSquare = null;
+  legalMovesByTarget.clear();
+  aiInfo = '';
+  if (clockStarted) {
+    lastTick = Date.now();
+  }
+  setMessage('已悔棋。');
+  renderAll();
+}
+
+function handleModeChange(nextMode) {
+  if (nextMode === mode) return;
+
+  if (lastStatus.status === 'playing' && game.moveHistory.length > 0) {
+    if (!window.confirm('切换模式会开始新对局，确定继续吗？')) {
+      return;
+    }
+  }
+
+  cancelAiThinking();
+  mode = nextMode;
+  if (isAiMode()) readAiSettings();
+  startNewGame();
+}
+
+function handleDifficultyChange() {
+  const next = difficultySelect.value;
+  if (next === difficulty) return;
+
+  if (
+    isAiMode() &&
+    lastStatus.status === 'playing' &&
+    game.moveHistory.length > 0 &&
+    !window.confirm('切换难度会开始新对局，确定继续吗？')
+  ) {
+    difficultySelect.value = difficulty;
+    return;
+  }
+
+  difficulty = next;
+  if (isAiMode()) {
+    startNewGame();
+  } else {
+    renderControls();
+  }
+}
+
+function handleHumanSideChange() {
+  const next = humanSideSelect.value;
+  if (next === humanSide) return;
+
+  if (
+    isAiMode() &&
+    lastStatus.status === 'playing' &&
+    game.moveHistory.length > 0 &&
+    !window.confirm('切换先后手会开始新对局，确定继续吗？')
+  ) {
+    humanSideSelect.value = humanSide;
+    return;
+  }
+
+  humanSide = next;
+  aiSide = humanSide === 'w' ? 'b' : 'w';
+  if (isAiMode()) {
+    startNewGame();
+  } else {
+    renderControls();
+  }
 }
 
 function handleRestart() {
@@ -630,7 +926,12 @@ moveListEl.addEventListener('click', (event) => {
 
 newGameButton.addEventListener('click', startNewGame);
 restartGameButton.addEventListener('click', handleRestart);
+undoMoveButton.addEventListener('click', handleUndo);
 resignGameButton.addEventListener('click', handleResign);
+modeLocalButton.addEventListener('click', () => handleModeChange('local'));
+modeAiButton.addEventListener('click', () => handleModeChange('ai'));
+difficultySelect.addEventListener('change', handleDifficultyChange);
+humanSideSelect.addEventListener('change', handleHumanSideChange);
 backToLiveButton.addEventListener('click', leaveReview);
 resultCloseButton.addEventListener('click', hideResult);
 resultNewButton.addEventListener('click', () => {

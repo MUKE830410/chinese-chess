@@ -11,6 +11,7 @@
     "start": "node server/index.js",
     "test": "node --test --test-isolation=none tests",
     "test:rules": "node tools/rule-self-test.js",
+    "test:ai": "node tools/ai-self-test.js",
     "crosscheck": "node tools/crosscheck.mjs",
     "build:positions": "node tools/build-positions.mjs"
   },

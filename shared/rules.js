@@ -640,6 +640,26 @@ export class Game {
     return { move, status };
   }
 
+  undo() {
+    if (this.moveHistory.length === 0) return null;
+    if (this.status().status !== 'playing') {
+      throw new Error('对局已经结束，不能悔棋');
+    }
+
+    const undone = this.moveHistory.pop();
+    this.stateHistory.pop();
+    this.statusHistory.pop();
+    this.positionKeys.pop();
+    this.state = this.stateHistory[this.stateHistory.length - 1];
+
+    this.positionCounts = new Map();
+    for (const key of this.positionKeys) {
+      this.positionCounts.set(key, (this.positionCounts.get(key) ?? 0) + 1);
+    }
+
+    return undone;
+  }
+
   resign(color) {
     if (this.result) return { ...this.result };
     if (color !== 'w' && color !== 'b') {

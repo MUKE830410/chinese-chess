@@ -45,6 +45,15 @@ test('GET /shared/rules.js 返回浏览器可用的规则模块', async () => {
   assert.match(source, /export class Game/);
 });
 
+test('GET /shared/engine.js 返回浏览器可用的 AI 模块', async () => {
+  const response = await fetch(`${baseUrl}/shared/engine.js`);
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type') ?? '', /javascript/);
+
+  const source = await response.text();
+  assert.match(source, /export function findBestMove/);
+});
+
 test('未知路径返回 404 JSON', async () => {
   const response = await fetch(`${baseUrl}/no-such-page`);
   assert.equal(response.status, 404);

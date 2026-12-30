@@ -124,6 +124,29 @@ test('走子会切换行棋方并记录历史', () => {
   assert.equal(game.moveHistory.length, 1);
 });
 
+test('悔棋会恢复局面、行棋方和历史', () => {
+  const game = new Game();
+  game.move('b2e2');
+  assert.equal(game.turn, 'b');
+  assert.equal(game.moveHistory.length, 1);
+
+  const undone = game.undo();
+  assert.equal(undone.color, 'w');
+  assert.equal(game.turn, 'w');
+  assert.equal(game.fen(), INITIAL_FEN);
+  assert.equal(game.moveHistory.length, 0);
+  assert.equal(game.stateHistory.length, 1);
+  assert.equal(game.statusHistory.length, 1);
+  assert.equal(game.status().status, 'playing');
+});
+
+test('对局结束后不能悔棋', () => {
+  const game = new Game();
+  game.move('b2e2');
+  game.resign('w');
+  assert.throws(() => game.undo(), /对局已经结束/);
+});
+
 test('重复局面三次判和', () => {
   const game = new Game('3k5/9/9/9/9/9/9/9/9/1N2K4 w - - 0 1');
   for (const move of [
