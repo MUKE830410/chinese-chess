@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>中国象棋大作业</title>
-    <link rel="stylesheet" href="/styles.css?v=13" />
+    <link rel="stylesheet" href="/styles.css?v=14" />
   </head>
   <body>
     <header class="topbar">
@@ -15,7 +15,13 @@
         </div>
         <span class="brand-seal" aria-hidden="true">弈</span>
       </div>
-      <div id="mode-pill" class="mode-pill">本地双人</div>
+      <div class="topbar-actions">
+        <div id="mode-pill" class="mode-pill">本地双人</div>
+        <div class="account-row">
+          <button id="auth-open" type="button">登录 / 注册</button>
+          <button id="logout-button" type="button" hidden>退出登录</button>
+        </div>
+      </div>
     </header>
 
     <main class="game-layout">
@@ -98,10 +104,6 @@
           <div class="panel-head">
             <h2>排行榜</h2>
             <button id="refresh-leaderboard" type="button">刷新</button>
-          </div>
-          <div class="account-row">
-            <button id="auth-open" type="button">登录 / 注册</button>
-            <button id="logout-button" type="button" hidden>退出登录</button>
           </div>
           <p id="identity-status" class="hint"></p>
           <div class="leaderboard-tabs" role="tablist" aria-label="排行榜视图">
@@ -209,6 +211,6 @@
       </div>
     </div>
 
-    <script type="module" src="/app.js?v=13"></script>
+    <script type="module" src="/app.js?v=14"></script>
   </body>
 </html>

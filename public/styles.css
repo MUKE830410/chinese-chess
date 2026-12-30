@@ -77,7 +77,16 @@ button.danger {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 16px;
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 
 .brand {
@@ -705,11 +714,10 @@ h2 {
 .account-row {
   display: flex;
   gap: 8px;
-  margin-top: 14px;
 }
 
 .account-row button {
-  flex: 1;
+  flex: none;
 }
 
 .my-rank {
@@ -959,6 +967,11 @@ h2 {
   .topbar {
     padding: 22px 0 14px;
     align-items: flex-start;
+  }
+
+  .topbar-actions {
+    width: 100%;
+    justify-content: flex-start;
   }
 
   .brand {
