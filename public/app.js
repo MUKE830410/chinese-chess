@@ -260,6 +260,14 @@ function describeStatus(status, turn, reviewing) {
         resultText: `${winnerName}胜`,
         resultReason: `长将：${loserName}长将判负`,
       };
+    case 'perpetual-chase':
+      return {
+        chip: `${prefix}${winnerName}胜 · 长捉`,
+        detail: `${loserName}长捉判负，${winnerName}获胜。`,
+        tone: 'over',
+        resultText: `${winnerName}胜`,
+        resultReason: `长捉：${loserName}长捉判负`,
+      };
     case 'resigned':
       return {
         chip: `${prefix}${winnerName}胜 · 认输`,

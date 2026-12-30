@@ -198,6 +198,21 @@ test('自然限着与子力不足判和', () => {
   assert.equal(isInsufficientMaterial(parseFen(INITIAL_FEN).board), false);
 });
 
+test('自然限着：超过 10 次的将军及其应将不计入未吃子步', () => {
+  const game = new Game('3k5/2R6/9/9/9/9/9/9/6r2/4K1N2 w - - 0 1');
+  game.checkCounts.w = 10;
+  game.noCapturePlies = 0;
+
+  game.move('c8c9');
+  assert.equal(game.checkCounts.w, 11);
+  assert.equal(game.noCapturePlies, 0);
+  assert.equal(game.skipNextPly, true);
+
+  game.move('d9d8');
+  assert.equal(game.noCapturePlies, 0);
+  assert.equal(game.skipNextPly, false);
+});
+
 test('认输与超时产生明确结果', () => {
   const resignGame = new Game();
   assert.deepEqual(resignGame.resign('w'), {

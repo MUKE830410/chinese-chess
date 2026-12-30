@@ -492,6 +492,233 @@ export function isInsufficientMaterial(board) {
   return !board.some((piece) => piece && attackingPieces.has(pieceType(piece)));
 }
 
+function legalMovesForSide(board, side) {
+  return generateLegalMoves({
+    board,
+    turn: side,
+    halfmove: 0,
+    fullmove: 1,
+  });
+}
+
+/**
+ * 判断一个合法吃子着法是否构成“捉”。
+ *
+ * 依据 Pikafish《中国象棋程序竞赛规则》的局面循环规则：
+ * - 帅（将）和兵（卒）不能作为捉子方；
+ * - 未过河兵（卒）不能被捉；
+ * - 同类互捉不算捉；
+ * - 吃子后捉子方会被对方吃回，一般不算捉；
+ *   但马/炮吃车、士/相吃马/炮/车例外。
+ */
+function isChaseAttack(board, move, opponentLegalMoves) {
+  const attacker = board[move.from];
+  const victim = board[move.to];
+  if (!attacker || !victim) return false;
+
+  const attackerType = pieceType(attacker);
+  const victimType = pieceType(victim);
+  const victimColor = pieceColor(victim);
+
+  if (attackerType === 'K' || attackerType === 'P') return false;
+  if (victimType === 'K') return false;
+
+  if (
+    victimType === 'P' &&
+    !isAcrossRiver(Math.floor(move.to / 9), victimColor)
+  ) {
+    return false;
+  }
+
+  if (attackerType === victimType) {
+    const victimCanCaptureAttacker = opponentLegalMoves.some(
+      (opponentMove) =>
+        opponentMove.from === move.to && opponentMove.to === move.from,
+    );
+    if (victimCanCaptureAttacker) return false;
+  }
+
+  const boardAfterCapture = applyMoveToBoard(board, move);
+  const opponentMovesAfterCapture = legalMovesForSide(
+    boardAfterCapture,
+    victimColor,
+  );
+  const attackerIsAttacked = opponentMovesAfterCapture.some(
+    (opponentMove) => opponentMove.to === move.to && opponentMove.captured,
+  );
+
+  if (attackerIsAttacked) {
+    const goodExchange =
+      ((attackerType === 'N' || attackerType === 'C') && victimType === 'R') ||
+      ((attackerType === 'A' || attackerType === 'B') &&
+        (victimType === 'N' || victimType === 'C' || victimType === 'R'));
+    if (!goodExchange) return false;
+  }
+
+  return true;
+}
+
+function chaseVictims(board, side, idAt) {
+  const opponent = oppositeColor(side);
+  const legalMoves = legalMovesForSide(board, side);
+  const opponentLegalMoves = legalMovesForSide(board, opponent);
+  const victims = new Set();
+
+  for (const move of legalMoves) {
+    if (!move.captured) continue;
+    if (!isChaseAttack(board, move, opponentLegalMoves)) continue;
+    const victimId = idAt[move.to];
+    if (victimId !== null && victimId !== undefined) {
+      victims.add(victimId);
+    }
+  }
+
+  return victims;
+}
+
+/**
+ * 判定三局面循环的胜负/和棋。
+ *
+ * 采用 Pikafish《中国象棋程序竞赛规则》的重复局面判定：
+ * - 循环序列内，双方每步都将军 = 长将；
+ * - 不存在任何将军着法时，某一方每一步都捉同一个子，且对方每一步都让该子逃捉 = 长捉；
+ * - 违规等级：长将(2) > 长捉(1) > 允许循环(0)，等级高的一方判负，相同判和。
+ *
+ * 返回 null 表示还没有形成三局面循环。
+ */
+export function judgeRepetition(states, moves, positionKeys) {
+  const currentKey = positionKeys[positionKeys.length - 1];
+  const occurrences = [];
+  for (let i = 0; i < positionKeys.length; i += 1) {
+    if (positionKeys[i] === currentKey) occurrences.push(i);
+  }
+  if (occurrences.length < 3) return null;
+
+  const start = occurrences[0];
+  const end = occurrences[occurrences.length - 1];
+  const cycleMoves = moves.slice(start, end);
+  const movesByColor = {
+    w: [],
+    b: [],
+  };
+
+  for (let i = 0; i < cycleMoves.length; i += 1) {
+    movesByColor[cycleMoves[i].color].push(i);
+  }
+
+  const longCheck = {
+    w:
+      movesByColor.w.length > 0 &&
+      movesByColor.w.every((index) => cycleMoves[index].gaveCheck),
+    b:
+      movesByColor.b.length > 0 &&
+      movesByColor.b.every((index) => cycleMoves[index].gaveCheck),
+  };
+
+  const hasAnyCheck = cycleMoves.some((move) => move.gaveCheck);
+
+  // 循环序列中出现任何将军，就不存在“捉”；只按长将判断。
+  if (hasAnyCheck) {
+    if (longCheck.w && longCheck.b) {
+      return { status: 'draw', winner: null, reason: 'repetition' };
+    }
+    if (longCheck.w) {
+      return {
+        status: 'perpetual-check',
+        winner: 'b',
+        reason: 'perpetual-check',
+      };
+    }
+    if (longCheck.b) {
+      return {
+        status: 'perpetual-check',
+        winner: 'w',
+        reason: 'perpetual-check',
+      };
+    }
+    return { status: 'draw', winner: null, reason: 'repetition' };
+  }
+
+  // 没有将军时，才需要判断长捉。
+  const idAt = new Array(BOARD_SIZE).fill(null);
+  let nextId = 0;
+  const startBoard = states[start].board;
+  for (let square = 0; square < BOARD_SIZE; square += 1) {
+    if (startBoard[square]) {
+      idAt[square] = nextId;
+      nextId += 1;
+    }
+  }
+
+  const chaseSets = { w: [], b: [] };
+
+  for (let i = 0; i < cycleMoves.length; i += 1) {
+    const move = cycleMoves[i];
+    const movedId = idAt[move.from];
+    idAt[move.from] = null;
+    idAt[move.to] = movedId;
+
+    const boardAfter = states[start + i + 1].board;
+    chaseSets.w[i] = chaseVictims(boardAfter, 'w', idAt);
+    chaseSets.b[i] = chaseVictims(boardAfter, 'b', idAt);
+  }
+
+  const longChase = { w: false, b: false };
+
+  for (const side of ['w', 'b']) {
+    const other = oppositeColor(side);
+    const ownMoves = movesByColor[side];
+    const otherMoves = movesByColor[other];
+    if (ownMoves.length === 0 || otherMoves.length === 0) continue;
+
+    let common = null;
+    for (const index of ownMoves) {
+      const set = chaseSets[side][index];
+      if (common === null) {
+        common = new Set(set);
+      } else {
+        for (const id of [...common]) {
+          if (!set.has(id)) common.delete(id);
+        }
+      }
+    }
+
+    if (!common || common.size === 0) continue;
+
+    for (const victim of common) {
+      const escapedEveryTime = otherMoves.every(
+        (index) => !chaseSets[side][index].has(victim),
+      );
+      if (escapedEveryTime) {
+        longChase[side] = true;
+        break;
+      }
+    }
+  }
+
+  const level = (side) => (longCheck[side] ? 2 : longChase[side] ? 1 : 0);
+  const levelW = level('w');
+  const levelB = level('b');
+
+  if (levelW > levelB) {
+    return {
+      status: levelW === 2 ? 'perpetual-check' : 'perpetual-chase',
+      winner: 'b',
+      reason: levelW === 2 ? 'perpetual-check' : 'perpetual-chase',
+    };
+  }
+
+  if (levelB > levelW) {
+    return {
+      status: levelB === 2 ? 'perpetual-check' : 'perpetual-chase',
+      winner: 'w',
+      reason: levelB === 2 ? 'perpetual-check' : 'perpetual-chase',
+    };
+  }
+
+  return { status: 'draw', winner: null, reason: 'repetition' };
+}
+
 function cloneState(state) {
   return {
     board: state.board.slice(),
@@ -533,6 +760,10 @@ export class Game {
     this.positionKeys = [positionKey(this.state)];
     this.positionCounts = new Map([[this.positionKeys[0], 1]]);
     this.result = null;
+    this.noCapturePlies = this.state.halfmove ?? 0;
+    this.checkCounts = { w: 0, b: 0 };
+    this.skipNextPly = false;
+    this.limitHistory = [this._limitSnapshot()];
     this.statusHistory = [this.status()];
     return this;
   }
@@ -561,6 +792,37 @@ export class Game {
     return generateLegalMoves(this.state);
   }
 
+  _limitSnapshot() {
+    return {
+      noCapturePlies: this.noCapturePlies,
+      checkCounts: { ...this.checkCounts },
+      skipNextPly: this.skipNextPly,
+    };
+  }
+
+  _updateNaturalLimit(mover, move, gaveCheck) {
+    if (move.captured) {
+      this.noCapturePlies = 0;
+      this.checkCounts = { w: 0, b: 0 };
+      this.skipNextPly = false;
+      return;
+    }
+
+    const isResponseToOverLimitCheck = this.skipNextPly;
+    let currentCheckOverLimit = false;
+
+    if (gaveCheck) {
+      this.checkCounts[mover] += 1;
+      currentCheckOverLimit = this.checkCounts[mover] > 10;
+    }
+
+    if (!isResponseToOverLimitCheck && !currentCheckOverLimit) {
+      this.noCapturePlies += 1;
+    }
+
+    this.skipNextPly = currentCheckOverLimit;
+  }
+
   status() {
     const inCheck = isKingInCheck(this.state.board, this.state.turn);
 
@@ -578,6 +840,9 @@ export class Game {
       };
     }
 
+    const repetition = this._detectRepetition();
+    if (repetition) return { ...repetition, inCheck };
+
     if (isInsufficientMaterial(this.state.board)) {
       return {
         status: 'draw',
@@ -587,7 +852,7 @@ export class Game {
       };
     }
 
-    if ((this.state.halfmove ?? 0) >= DRAW_NATURAL_LIMIT_PLIES) {
+    if (this.noCapturePlies >= DRAW_NATURAL_LIMIT_PLIES) {
       return {
         status: 'draw',
         winner: null,
@@ -595,9 +860,6 @@ export class Game {
         inCheck,
       };
     }
-
-    const repetition = this._detectRepetition();
-    if (repetition) return { ...repetition, inCheck };
 
     return {
       status: 'playing',
@@ -627,6 +889,10 @@ export class Game {
     const newState = makeMove(this.state, move);
     const gaveCheck = isKingInCheck(newState.board, newState.turn);
 
+    this._updateNaturalLimit(mover, move, gaveCheck);
+    newState.halfmove = this.noCapturePlies;
+    this.limitHistory.push(this._limitSnapshot());
+
     this.state = newState;
     this.stateHistory.push(cloneState(newState));
     this.moveHistory.push({ ...move, color: mover, gaveCheck });
@@ -651,6 +917,10 @@ export class Game {
     this.statusHistory.pop();
     this.positionKeys.pop();
     this.state = this.stateHistory[this.stateHistory.length - 1];
+    const limit = this.limitHistory.pop();
+    this.noCapturePlies = limit.noCapturePlies;
+    this.checkCounts = { ...limit.checkCounts };
+    this.skipNextPly = limit.skipNextPly;
 
     this.positionCounts = new Map();
     for (const key of this.positionKeys) {
@@ -689,37 +959,6 @@ export class Game {
   _detectRepetition() {
     const key = this.positionKeys[this.positionKeys.length - 1];
     if ((this.positionCounts.get(key) ?? 0) < 3) return null;
-
-    const indices = [];
-    for (let i = 0; i < this.positionKeys.length; i += 1) {
-      if (this.positionKeys[i] === key) indices.push(i);
-    }
-
-    const start = indices[indices.length - 2];
-    const end = indices[indices.length - 1];
-    const cycleMoves = this.moveHistory.slice(start, end);
-    const colors = new Set(cycleMoves.map((move) => move.color));
-
-    if (colors.size === 2) {
-      for (const color of ['w', 'b']) {
-        const own = cycleMoves.filter((move) => move.color === color);
-        const other = cycleMoves.filter((move) => move.color !== color);
-
-        if (
-          own.length > 0 &&
-          other.length > 0 &&
-          own.every((move) => move.gaveCheck) &&
-          other.every((move) => !move.gaveCheck)
-        ) {
-          return {
-            status: 'perpetual-check',
-            winner: oppositeColor(color),
-            reason: 'perpetual-check',
-          };
-        }
-      }
-    }
-
-    return { status: 'draw', winner: null, reason: 'repetition' };
+    return judgeRepetition(this.stateHistory, this.moveHistory, this.positionKeys);
   }
 }

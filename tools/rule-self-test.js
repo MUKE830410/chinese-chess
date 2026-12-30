@@ -4,9 +4,11 @@ import {
   Game,
   formatFen,
   generateLegalMoves,
+  makeMove,
   moveToUcci,
   parseFen,
 } from '../shared/rules.js';
+import { repetitionCases } from '../shared/repetition-cases.js';
 
 const positionsPath = fileURLToPath(new URL('../shared/positions.json', import.meta.url));
 const positions = JSON.parse(await readFile(positionsPath, 'utf8'));
@@ -32,6 +34,18 @@ function moveSet(fen) {
 
 function sameArray(a, b) {
   return a.length === b.length && a.every((value, index) => value === b[index]);
+}
+
+function perft(state, depth) {
+  if (depth === 0) return 1;
+  const moves = generateLegalMoves(state);
+  if (depth === 1) return moves.length;
+
+  let nodes = 0;
+  for (const move of moves) {
+    nodes += perft(makeMove(state, move), depth - 1);
+  }
+  return nodes;
 }
 
 console.log('20 个固定局面校验');
@@ -162,6 +176,36 @@ console.log('='.repeat(60));
     '超时结束',
     timeoutStatus.status === 'timeout' && timeoutStatus.winner === 'w',
     JSON.stringify(timeoutStatus),
+  );
+}
+
+console.log('\n走棋规则 perft');
+console.log('='.repeat(60));
+{
+  const start = new Game().state;
+  check('perft(1) = 44', perft(start, 1) === 44);
+  check('perft(2) = 1920', perft(start, 2) === 1920);
+  check('perft(3) = 79666', perft(start, 3) === 79666);
+}
+
+console.log('\n局面循环棋例（Pikafish 程序规则）');
+console.log('='.repeat(60));
+for (const item of repetitionCases) {
+  const game = new Game(item.fen);
+  let played = 0;
+  const list = item.moves.split(' ');
+  for (const move of list) {
+    if (game.status().status !== 'playing') break;
+    game.move(move);
+    played += 1;
+  }
+  const status = game.status();
+  check(
+    `${item.name}：${item.status}，胜者 ${item.winner ?? '无'}`,
+    played === list.length &&
+      status.status === item.status &&
+      status.winner === item.winner,
+    `实际: ${JSON.stringify(status)}，已走 ${played}/${list.length}`,
   );
 }
 
