@@ -302,7 +302,13 @@ function renderBoard() {
       const label = PIECE_LABELS[color][pieceType(piece)] ?? piece;
       const span = document.createElement('span');
       span.className = `piece ${color}`;
-      span.textContent = label;
+      const mainLabel = document.createElement('span');
+      mainLabel.className = 'piece-main';
+      mainLabel.textContent = label;
+      const sideLabel = document.createElement('span');
+      sideLabel.className = 'piece-side';
+      sideLabel.textContent = color === 'w' ? '红' : '黑';
+      span.append(mainLabel, sideLabel);
       button.append(span);
       button.setAttribute(
         'aria-label',
