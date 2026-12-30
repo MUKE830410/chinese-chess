@@ -9,10 +9,16 @@
   },
   "scripts": {
     "start": "node server/index.js",
-    "test": "node --test --test-isolation=none"
+    "test": "node --test --test-isolation=none tests",
+    "test:rules": "node tools/rule-self-test.js",
+    "crosscheck": "node tools/crosscheck.mjs",
+    "build:positions": "node tools/build-positions.mjs"
   },
   "dependencies": {
     "express": "^5.3.0",
     "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "@weshell/xiangqi.js": "^1.0.6"
   }
 }
