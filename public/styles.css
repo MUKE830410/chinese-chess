@@ -229,12 +229,10 @@ h1 {
 
 .piece.red {
   color: var(--red-piece);
-  border-color: #c35a4a;
 }
 
 .piece.black {
   color: var(--black-piece);
-  border-color: #4b5563;
 }
 
 .square.selected .piece {
