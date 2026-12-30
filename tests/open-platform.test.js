@@ -1,7 +1,12 @@
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { createApp } from '../server/app.js';
+import { createOpenPlatform } from '../server/open-platform.js';
 import { Game, formatFen, oppositeColor } from '../shared/rules.js';
 
 let server;
@@ -45,8 +50,8 @@ function createFinishedGame(movesCount = 1) {
 }
 
 function makeResignedReport(gameId, {
-  red = { deviceId: 'device-red-0001', nickname: '红方棋手' },
-  black = { deviceId: 'device-black-0001', nickname: '黑方棋手' },
+  red = { nickname: '红方棋手' },
+  black = { nickname: '黑方棋手' },
   movesCount = 1,
   mode = 'ai',
 } = {}) {
@@ -71,24 +76,37 @@ function makeResignedReport(gameId, {
   };
 }
 
-test('登录：同一设备标识返回同一用户，昵称可修改', async () => {
-  const first = await postJson('/api/login', {
-    deviceId: 'device-login-0001',
+test('注册/登录：使用昵称和密码，昵称不能重复', async () => {
+  const register = await postJson('/api/register', {
     nickname: '登录测试',
+    password: 'secret123',
   });
-  assert.equal(first.status, 200);
-  const firstBody = await first.json();
-  assert.ok(Number.isInteger(firstBody.userId));
-  assert.equal(firstBody.nickname, '登录测试');
+  assert.equal(register.status, 201);
+  const registerBody = await register.json();
+  assert.ok(Number.isInteger(registerBody.userId));
+  assert.equal(registerBody.nickname, '登录测试');
 
-  const second = await postJson('/api/login', {
-    deviceId: 'device-login-0001',
-    nickname: '新昵称',
+  const duplicate = await postJson('/api/register', {
+    nickname: '登录测试',
+    password: 'another123',
   });
-  assert.equal(second.status, 200);
-  const secondBody = await second.json();
-  assert.equal(secondBody.userId, firstBody.userId);
-  assert.equal(secondBody.nickname, '新昵称');
+  assert.equal(duplicate.status, 409);
+  const duplicateBody = await duplicate.json();
+  assert.equal(duplicateBody.error, 'NICKNAME_TAKEN');
+
+  const wrongPassword = await postJson('/api/login', {
+    nickname: '登录测试',
+    password: 'wrong123',
+  });
+  assert.equal(wrongPassword.status, 401);
+
+  const login = await postJson('/api/login', {
+    nickname: '登录测试',
+    password: 'secret123',
+  });
+  assert.equal(login.status, 200);
+  const loginBody = await login.json();
+  assert.equal(loginBody.userId, registerBody.userId);
 });
 
 test('上报：合法对局入库，10 秒内可查询', async () => {
@@ -108,8 +126,13 @@ test('上报：合法对局入库，10 秒内可查询', async () => {
 });
 
 test('幂等：同一对局标识重复提交不产生第二条记录', async () => {
+  const account = await postJson('/api/register', {
+    nickname: '幂等红方',
+    password: 'secret123',
+  });
+  const { userId } = await account.json();
   const report = makeResignedReport('game-idempotent-0001', {
-    red: { deviceId: 'device-red-idem-0001', nickname: '幂等红方' },
+    red: { userId, nickname: '幂等红方' },
   });
   const first = await postJson('/api/reports', report);
   assert.equal(first.status, 201);
@@ -119,11 +142,6 @@ test('幂等：同一对局标识重复提交不产生第二条记录', async ()
   const body = await second.json();
   assert.equal(body.duplicate, true);
 
-  const login = await postJson('/api/login', {
-    deviceId: 'device-red-idem-0001',
-    nickname: '幂等红方',
-  });
-  const { userId } = await login.json();
   const leaderboard = await (
     await fetch(`${baseUrl}/api/leaderboard?userId=${userId}`)
   ).json();
@@ -198,28 +216,31 @@ test('超时对局也可以上报', async () => {
 });
 
 test('排行榜：按胜场排序，并返回我的排名与胜负场数', async () => {
-  const login = async (deviceId, nickname) => {
-    const response = await postJson('/api/login', { deviceId, nickname });
+  const register = async (nickname) => {
+    const response = await postJson('/api/register', {
+      nickname,
+      password: 'secret123',
+    });
     return (await response.json()).userId;
   };
-  const userA = await login('device-rank-a-0001', '排名甲');
-  const userB = await login('device-rank-b-0001', '排名乙');
-  const userC = await login('device-rank-c-0001', '排名丙');
+  const userA = await register('排名甲');
+  const userB = await register('排名乙');
+  const userC = await register('排名丙');
 
   // 甲 2 胜，乙 1 胜 1 负，丙 0 局。
   const reports = [
     makeResignedReport('game-rank-0001', {
-      red: { deviceId: 'device-rank-a-0001', nickname: '排名甲' },
-      black: { deviceId: 'device-rank-b-0001', nickname: '排名乙' },
+      red: { userId: userA, nickname: '排名甲' },
+      black: { userId: userB, nickname: '排名乙' },
       movesCount: 1,
     }),
     makeResignedReport('game-rank-0002', {
-      red: { deviceId: 'device-rank-a-0001', nickname: '排名甲' },
+      red: { userId: userA, nickname: '排名甲' },
       black: { nickname: '电脑（中级）' },
       movesCount: 1,
     }),
     makeResignedReport('game-rank-0003', {
-      red: { deviceId: 'device-rank-b-0001', nickname: '排名乙' },
+      red: { userId: userB, nickname: '排名乙' },
       black: { nickname: '电脑（中级）' },
       movesCount: 1,
     }),
@@ -252,4 +273,61 @@ test('排行榜：按胜场排序，并返回我的排名与胜负场数', async
   const boardC = await responseC.json();
   assert.equal(boardC.me.games, 0);
   assert.equal(boardC.me.rank, null);
+});
+
+test('数据库迁移：旧设备账号可保留昵称，并通过注册设置密码', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xiangqi-db-'));
+  const dbPath = path.join(dir, 'legacy.db');
+  const oldDb = new DatabaseSync(dbPath);
+  oldDb.exec(`
+    CREATE TABLE users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      device_id TEXT NOT NULL UNIQUE,
+      nickname TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE games (
+      id TEXT PRIMARY KEY,
+      mode TEXT NOT NULL,
+      difficulty TEXT,
+      red_user_id INTEGER,
+      red_name TEXT NOT NULL,
+      black_user_id INTEGER,
+      black_name TEXT NOT NULL,
+      status TEXT NOT NULL,
+      winner TEXT,
+      reason TEXT,
+      initial_fen TEXT NOT NULL,
+      final_fen TEXT NOT NULL,
+      moves_json TEXT NOT NULL,
+      review_json TEXT,
+      ended_at TEXT,
+      received_at TEXT NOT NULL
+    );
+    INSERT INTO users (device_id, nickname, created_at)
+      VALUES ('legacy-device-0001', '旧账号', '2026-01-01T00:00:00.000Z');
+    INSERT INTO games (
+      id, mode, red_user_id, red_name, black_name,
+      status, winner, reason, initial_fen, final_fen,
+      moves_json, received_at
+    ) VALUES (
+      'legacy-game-0001', 'ai', 1, '旧账号', '电脑（中级）',
+      'resigned', 'w', 'resignation', 'fen', 'fen',
+      '[]', '2026-01-01T00:00:00.000Z'
+    );
+  `);
+  oldDb.close();
+
+  const platform = createOpenPlatform({ dbPath });
+  const claimed = platform.register({ nickname: '旧账号', password: 'newpass123' });
+  assert.equal(claimed.userId, 1);
+  assert.equal(claimed.claimed, true);
+
+  const loggedIn = platform.login({ nickname: '旧账号', password: 'newpass123' });
+  assert.equal(loggedIn.userId, 1);
+  const board = platform.leaderboard({ userId: 1 });
+  assert.equal(board.me.games, 1);
+  platform.close();
+
+  fs.rmSync(dir, { recursive: true, force: true });
 });

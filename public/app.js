@@ -59,11 +59,22 @@ const leaderboardListEl = document.querySelector('#leaderboard-list');
 const myRankEl = document.querySelector('#my-rank');
 const leaderboardStatusEl = document.querySelector('#leaderboard-status');
 const identityStatusEl = document.querySelector('#identity-status');
-const nicknameInputEl = document.querySelector('#nickname-input');
-const saveNicknameButton = document.querySelector('#save-nickname');
 const refreshLeaderboardButton = document.querySelector('#refresh-leaderboard');
 const leaderboardTopTab = document.querySelector('#leaderboard-tab-top');
 const leaderboardMeTab = document.querySelector('#leaderboard-tab-me');
+const authOpenButton = document.querySelector('#auth-open');
+const logoutButton = document.querySelector('#logout-button');
+const authModalEl = document.querySelector('#auth-modal');
+const authTitleEl = document.querySelector('#auth-title');
+const authTabLogin = document.querySelector('#auth-tab-login');
+const authTabRegister = document.querySelector('#auth-tab-register');
+const authFormEl = document.querySelector('#auth-form');
+const authNicknameInput = document.querySelector('#auth-nickname');
+const authPasswordInput = document.querySelector('#auth-password');
+const authHintEl = document.querySelector('#auth-hint');
+const authErrorEl = document.querySelector('#auth-error');
+const authCancelButton = document.querySelector('#auth-cancel');
+const authSubmitButton = document.querySelector('#auth-submit');
 
 const squareButtons = Array(90).fill(null);
 
@@ -95,6 +106,7 @@ let pendingReports = 0;
 let leaderboardRequestId = 0;
 let leaderboardData = null;
 let leaderboardView = 'top';
+let authMode = 'login';
 
 function isReviewing() {
   return reviewIndex !== null;
@@ -133,79 +145,56 @@ function cancelAiThinking() {
 
 // ── 身份、上报队列与排行榜 ─────────────────────────
 
-const IDENTITY_STORAGE_KEY = 'xiangqi.identity';
+const ACCOUNT_STORAGE_KEY = 'xiangqi.account';
 
 function createId() {
   if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
   return `id-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function persistIdentity() {
+function persistAccount() {
   try {
-    localStorage.setItem(IDENTITY_STORAGE_KEY, JSON.stringify(identity));
+    if (identity) {
+      localStorage.setItem(ACCOUNT_STORAGE_KEY, JSON.stringify(identity));
+    } else {
+      localStorage.removeItem(ACCOUNT_STORAGE_KEY);
+    }
   } catch {
-    // 隐私模式或存储被禁用时，身份只在当前页面生命周期内有效。
+    // 隐私模式或存储被禁用时，登录状态只在当前页面生命周期内有效。
   }
 }
 
-function loadStoredIdentity() {
+function loadStoredAccount() {
   let stored = null;
   try {
-    stored = JSON.parse(localStorage.getItem(IDENTITY_STORAGE_KEY) ?? 'null');
+    stored = JSON.parse(localStorage.getItem(ACCOUNT_STORAGE_KEY) ?? 'null');
   } catch {
     stored = null;
   }
-  const deviceId =
-    typeof stored?.deviceId === 'string' && stored.deviceId.length >= 8
-      ? stored.deviceId
-      : createId();
-  const nickname =
-    typeof stored?.nickname === 'string' && stored.nickname.trim() !== ''
-      ? stored.nickname.trim().slice(0, 20)
-      : `棋手${deviceId.slice(0, 4).toUpperCase()}`;
-  identity = {
-    deviceId,
-    userId: stored?.userId ?? null,
-    nickname,
-  };
-  persistIdentity();
+  if (
+    stored &&
+    Number.isInteger(stored.userId) &&
+    typeof stored.nickname === 'string' &&
+    stored.nickname.trim() !== ''
+  ) {
+    identity = {
+      userId: stored.userId,
+      nickname: stored.nickname.trim().slice(0, 20),
+    };
+  } else {
+    identity = null;
+  }
 }
 
 function updateIdentityStatus(message = '') {
-  if (!identity || !identityStatusEl) return;
+  if (!identityStatusEl) return;
   const text =
     message ||
-    (identity.userId
-      ? `当前身份：${identity.nickname}`
-      : `当前身份：${identity.nickname}（离线）`);
+    (identity ? `当前身份：${identity.nickname}` : '未登录');
   const pending = pendingReports > 0 ? ` · 待补传 ${pendingReports} 局` : '';
   identityStatusEl.textContent = `${text}${pending}`;
-}
-
-async function loginIdentity() {
-  if (!identity) return false;
-  try {
-    const response = await fetch('/api/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        deviceId: identity.deviceId,
-        nickname: identity.nickname,
-      }),
-    });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const data = await response.json();
-    identity.userId = data.userId ?? identity.userId;
-    if (typeof data.nickname === 'string' && data.nickname.trim() !== '') {
-      identity.nickname = data.nickname.trim();
-    }
-    persistIdentity();
-    updateIdentityStatus();
-    return true;
-  } catch {
-    updateIdentityStatus('网络不可用，当前使用本地身份');
-    return false;
-  }
+  if (authOpenButton) authOpenButton.hidden = Boolean(identity);
+  if (logoutButton) logoutButton.hidden = !identity;
 }
 
 async function sendReport(report) {
@@ -239,7 +228,7 @@ async function sendReport(report) {
 
 function createReportForCurrentGame() {
   const human = identity
-    ? { deviceId: identity.deviceId, nickname: identity.nickname }
+    ? { userId: identity.userId, nickname: identity.nickname }
     : { nickname: '棋手' };
   let red;
   let black;
@@ -364,9 +353,9 @@ function renderLeaderboardView() {
         ? `我的排名：暂未上榜 · 胜 ${wins} 负 ${losses} 和 ${draws}`
         : `我的排名：第 ${rank} 名 · 胜 ${wins} 负 ${losses} 和 ${draws}`;
   } else {
-    myRankEl.textContent = identity?.userId
+    myRankEl.textContent = identity
       ? '我的排名：完成一局后显示'
-      : '我的排名：联网并登录后显示';
+      : '我的排名：登录后显示';
   }
 
   if (!me) {
@@ -409,13 +398,12 @@ function setLeaderboardView(view) {
 }
 
 async function refreshLeaderboard() {
-  if (!identity) return;
   const requestId = ++leaderboardRequestId;
   leaderboardStatusEl.textContent = '正在加载排行榜…';
 
   const params = new URLSearchParams();
   params.set('limit', '50');
-  if (identity.userId !== null) params.set('userId', String(identity.userId));
+  if (identity?.userId != null) params.set('userId', String(identity.userId));
 
   try {
     const response = await fetch(`/api/leaderboard?${params.toString()}`);
@@ -432,37 +420,103 @@ async function refreshLeaderboard() {
   }
 }
 
-async function handleSaveNickname() {
-  if (!identity) return;
-  const nickname = nicknameInputEl.value.trim();
-  if (nickname === '') {
-    setMessage('昵称不能为空。');
+function setAuthMode(mode) {
+  authMode = mode;
+  const isRegister = mode === 'register';
+  authTabLogin.classList.toggle('active', !isRegister);
+  authTabRegister.classList.toggle('active', isRegister);
+  authTabLogin.setAttribute('aria-selected', String(!isRegister));
+  authTabRegister.setAttribute('aria-selected', String(isRegister));
+  authTitleEl.textContent = isRegister ? '注册' : '登录';
+  authSubmitButton.textContent = isRegister ? '注册并登录' : '登录';
+  authHintEl.textContent = isRegister
+    ? '昵称 2～20 个字符，不能与其他玩家重复；密码 4～64 位。'
+    : '请输入昵称和密码。';
+  authPasswordInput.autocomplete = isRegister
+    ? 'new-password'
+    : 'current-password';
+  authErrorEl.textContent = '';
+}
+
+function openAuthModal(mode = authMode) {
+  setAuthMode(mode);
+  authModalEl.hidden = false;
+  authErrorEl.textContent = '';
+  authNicknameInput.focus();
+}
+
+function closeAuthModal() {
+  authModalEl.hidden = true;
+  authErrorEl.textContent = '';
+}
+
+async function handleAuthSubmit(event) {
+  event.preventDefault();
+  if (!authNicknameInput || !authPasswordInput) return;
+
+  const nickname = authNicknameInput.value.trim();
+  const password = authPasswordInput.value;
+  if (nickname.length < 2 || nickname.length > 20) {
+    authErrorEl.textContent = '昵称长度必须在 2 到 20 个字符之间。';
     return;
   }
-  if (nickname.length > 20) {
-    setMessage('昵称不能超过 20 个字符。');
+  if (password.length < (authMode === 'register' ? 4 : 1) || password.length > 64) {
+    authErrorEl.textContent =
+      authMode === 'register'
+        ? '密码长度必须在 4 到 64 个字符之间。'
+        : '请输入密码。';
     return;
   }
 
-  identity.nickname = nickname;
-  persistIdentity();
-  const ok = await loginIdentity();
-  if (ok) {
-    setMessage('昵称已保存。');
+  const isRegister = authMode === 'register';
+  authSubmitButton.disabled = true;
+  try {
+    const response = await fetch(isRegister ? '/api/register' : '/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nickname, password }),
+    });
+    let data = null;
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
+    if (!response.ok) {
+      authErrorEl.textContent = data?.message ?? '操作失败，请稍后再试。';
+      return;
+    }
+
+    identity = { userId: data.userId, nickname: data.nickname };
+    persistAccount();
+    updateIdentityStatus();
+    closeAuthModal();
+    authPasswordInput.value = '';
+    setMessage(isRegister ? '注册成功，已登录。' : '登录成功。');
     await refreshLeaderboard();
-  } else {
-    setMessage('网络不可用，昵称已保存在本地，联网后会自动同步。');
+  } catch {
+    authErrorEl.textContent = '网络不可用，请稍后再试。';
+  } finally {
+    authSubmitButton.disabled = false;
   }
+}
+
+function handleLogout() {
+  if (!identity) return;
+  identity = null;
+  persistAccount();
+  updateIdentityStatus();
+  startNewGame();
+  setMessage('已退出登录。');
+  refreshLeaderboard();
 }
 
 function handleOnline() {
   updateIdentityStatus('网络已恢复，正在同步…');
-  loginIdentity().then(() => {
-    reportQueue?.flush().catch((error) => {
-      console.error('网络恢复后补传失败', error);
-    });
-    refreshLeaderboard();
+  reportQueue?.flush().catch((error) => {
+    console.error('网络恢复后补传失败', error);
   });
+  refreshLeaderboard();
 }
 
 function handleOffline() {
@@ -869,6 +923,13 @@ function setMessage(text) {
     return;
   }
 
+  // 登录弹窗打开时，提示文案由弹窗内部的错误区显示。
+  if (!authModalEl.hidden) {
+    toastEl.classList.remove('show');
+    toastEl.hidden = true;
+    return;
+  }
+
   toastEl.textContent = text;
   toastEl.hidden = false;
   toastEl.classList.remove('show');
@@ -989,6 +1050,11 @@ function startNewGame() {
 function startGame() {
   if (gameStarted) return;
   if (lastStatus.status !== 'playing') return;
+  if (!identity) {
+    openAuthModal('login');
+    authErrorEl.textContent = '请先登录或注册后再开始对局。';
+    return;
+  }
 
   gameStarted = true;
   gameStartedAt = new Date().toISOString();
@@ -1427,27 +1493,34 @@ confirmCancelButton.addEventListener('click', () => closeConfirm(false));
 confirmModalEl.addEventListener('click', (event) => {
   if (event.target === confirmModalEl) closeConfirm(false);
 });
-saveNicknameButton.addEventListener('click', handleSaveNickname);
 refreshLeaderboardButton.addEventListener('click', refreshLeaderboard);
 leaderboardTopTab.addEventListener('click', () => setLeaderboardView('top'));
 leaderboardMeTab.addEventListener('click', () => setLeaderboardView('me'));
-nicknameInputEl.addEventListener('keydown', (event) => {
-  if (event.key === 'Enter') {
-    event.preventDefault();
-    handleSaveNickname();
-  }
+authOpenButton.addEventListener('click', () => openAuthModal('login'));
+logoutButton.addEventListener('click', handleLogout);
+authTabLogin.addEventListener('click', () => setAuthMode('login'));
+authTabRegister.addEventListener('click', () => setAuthMode('register'));
+authFormEl.addEventListener('submit', handleAuthSubmit);
+authCancelButton.addEventListener('click', closeAuthModal);
+authModalEl.addEventListener('click', (event) => {
+  if (event.target === authModalEl) closeAuthModal();
 });
 window.addEventListener('online', handleOnline);
 window.addEventListener('offline', handleOffline);
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && confirmResolver) closeConfirm(false);
+  if (event.key !== 'Escape') return;
+  if (confirmResolver) {
+    closeConfirm(false);
+  } else if (!authModalEl.hidden) {
+    closeAuthModal();
+  }
 });
 
 buildBoard();
-loadStoredIdentity();
-nicknameInputEl.value = identity.nickname;
+loadStoredAccount();
 updateIdentityStatus();
 setupReportQueue();
+if (!identity) openAuthModal('login');
 startNewGame();
-loginIdentity().then(() => refreshLeaderboard());
+refreshLeaderboard();
 window.setInterval(tick, 200);

@@ -35,6 +35,14 @@ export function createApp({
 
   // ── 本地开放平台（Mock）：登录、上报、对局查询、排行榜 ──
 
+  app.post('/api/register', (req, res, next) => {
+    try {
+      res.status(201).json(openPlatform.register(req.body));
+    } catch (error) {
+      next(error);
+    }
+  });
+
   app.post('/api/login', (req, res, next) => {
     try {
       res.json(openPlatform.login(req.body));

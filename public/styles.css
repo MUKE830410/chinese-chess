@@ -702,25 +702,14 @@ h2 {
   color: #fff;
 }
 
-.identity-row {
+.account-row {
   display: flex;
   gap: 8px;
   margin-top: 14px;
 }
 
-.identity-row input {
+.account-row button {
   flex: 1;
-  min-width: 0;
-  padding: 8px 10px;
-  border: 1px solid #dbc9a6;
-  border-radius: 10px;
-  background: #fffaf0;
-  color: var(--ink);
-  font: inherit;
-}
-
-.identity-row button {
-  flex: none;
 }
 
 .my-rank {
@@ -874,6 +863,79 @@ h2 {
 }
 
 #confirm-ok:hover {
+  border-color: #7f2222;
+  background: #7f2222;
+  color: #fff;
+}
+
+.auth-modal {
+  z-index: 23;
+}
+
+.auth-card {
+  width: min(380px, 100%);
+}
+
+.auth-tabs {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.auth-tabs button {
+  flex: 1;
+}
+
+.auth-tabs button.active {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+.auth-tabs button.active:hover {
+  border-color: #7f2222;
+  background: #7f2222;
+  color: #fff;
+}
+
+.auth-form {
+  margin-top: 14px;
+  text-align: left;
+}
+
+.auth-form .field {
+  margin-top: 10px;
+}
+
+.auth-form .field input {
+  padding: 9px 10px;
+  border: 1px solid #dbc9a6;
+  border-radius: 10px;
+  background: #fffaf0;
+  color: var(--ink);
+  font: inherit;
+}
+
+.auth-hint {
+  min-height: 20px;
+  margin-top: 2px;
+}
+
+.auth-error {
+  min-height: 22px;
+  margin: 6px 0 0;
+  color: var(--danger);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+#auth-submit {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+#auth-submit:hover {
   border-color: #7f2222;
   background: #7f2222;
   color: #fff;

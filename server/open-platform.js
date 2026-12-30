@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { Game, INITIAL_FEN, oppositeColor } from '../shared/rules.js';
 
@@ -46,24 +47,65 @@ function normalizeNickname(value, fallback = null) {
   return nickname;
 }
 
-function normalizeDeviceId(value, { required = false } = {}) {
-  if (value === undefined || value === null || value === '') {
-    if (required) fail(400, 'INVALID_DEVICE_ID', '设备标识不能为空');
-    return null;
+function normalizeAccountNickname(value) {
+  if (typeof value !== 'string') {
+    fail(400, 'INVALID_NICKNAME', '昵称必须是字符串');
   }
-  if (typeof value !== 'string' || value.length < 8 || value.length > 100) {
-    fail(400, 'INVALID_DEVICE_ID', '设备标识长度必须在 8 到 100 个字符之间');
+  const nickname = value.trim();
+  if (nickname.length < 2 || nickname.length > 20) {
+    fail(400, 'INVALID_NICKNAME', '昵称长度必须在 2 到 20 个字符之间');
+  }
+  return nickname;
+}
+
+function normalizePassword(value, { forLogin = false } = {}) {
+  if (typeof value !== 'string') {
+    fail(400, 'INVALID_PASSWORD', '密码必须是字符串');
+  }
+  if (value.length < (forLogin ? 1 : 4) || value.length > 64) {
+    fail(
+      400,
+      'INVALID_PASSWORD',
+      forLogin ? '请输入密码' : '密码长度必须在 4 到 64 个字符之间',
+    );
   }
   return value;
+}
+
+const SCRYPT_KEY_LENGTH = 64;
+
+function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
+  const hash = crypto
+    .scryptSync(password, salt, SCRYPT_KEY_LENGTH)
+    .toString('hex');
+  return { salt, hash };
+}
+
+function passwordMatches(password, salt, hash) {
+  if (typeof salt !== 'string' || salt === '' || typeof hash !== 'string' || hash === '') {
+    return false;
+  }
+  const expected = Buffer.from(hash, 'hex');
+  const actual = crypto.scryptSync(password, salt, SCRYPT_KEY_LENGTH);
+  return (
+    expected.length === actual.length && crypto.timingSafeEqual(expected, actual)
+  );
 }
 
 function normalizePlayer(value, field) {
   if (!isPlainObject(value)) {
     fail(400, 'INVALID_PLAYER', `${field} 玩家信息格式不正确`);
   }
+  let userId = null;
+  if (value.userId !== undefined && value.userId !== null) {
+    if (!Number.isInteger(value.userId) || value.userId < 1) {
+      fail(400, 'INVALID_PLAYER', `${field} 的 userId 不正确`);
+    }
+    userId = value.userId;
+  }
   return {
     nickname: normalizeNickname(value.nickname),
-    deviceId: normalizeDeviceId(value.deviceId),
+    userId,
   };
 }
 
@@ -256,8 +298,9 @@ export function createOpenPlatform({ dbPath = ':memory:' } = {}) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      device_id TEXT NOT NULL UNIQUE,
-      nickname TEXT NOT NULL,
+      nickname TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      password_salt TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
 
@@ -281,14 +324,52 @@ export function createOpenPlatform({ dbPath = ':memory:' } = {}) {
     );
   `);
 
+  // 兼容阶段 4 早期按设备标识登录的数据库：
+  // 旧 users 表没有密码字段，重建后保留原 id 和昵称，游戏记录仍能关联。
+  const userColumns = db
+    .prepare("PRAGMA table_info('users')")
+    .all()
+    .map((column) => column.name);
+  if (!userColumns.includes('password_hash')) {
+    db.exec('BEGIN');
+    try {
+      db.exec(
+        "UPDATE users SET nickname = nickname || '#' || id WHERE id NOT IN (SELECT MIN(id) FROM users GROUP BY nickname)",
+      );
+      db.exec('DROP TABLE IF EXISTS users_new');
+      db.exec(`
+        CREATE TABLE users_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          nickname TEXT NOT NULL UNIQUE,
+          password_hash TEXT NOT NULL,
+          password_salt TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        )
+      `);
+      db.exec(`
+        INSERT INTO users_new (id, nickname, password_hash, password_salt, created_at)
+        SELECT id, nickname, '', '', created_at FROM users
+      `);
+      db.exec('DROP TABLE users');
+      db.exec('ALTER TABLE users_new RENAME TO users');
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   const statements = {
-    userByDevice: db.prepare(
-      'SELECT id, nickname FROM users WHERE device_id = ?',
+    userByNickname: db.prepare(
+      'SELECT id, nickname, password_hash, password_salt FROM users WHERE nickname = ?',
     ),
+    userById: db.prepare('SELECT id, nickname FROM users WHERE id = ?'),
     insertUser: db.prepare(
-      'INSERT INTO users (device_id, nickname, created_at) VALUES (?, ?, ?)',
+      'INSERT INTO users (nickname, password_hash, password_salt, created_at) VALUES (?, ?, ?, ?)',
     ),
-    updateNickname: db.prepare('UPDATE users SET nickname = ? WHERE id = ?'),
+    updatePassword: db.prepare(
+      'UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?',
+    ),
     gameById: db.prepare('SELECT * FROM games WHERE id = ?'),
     insertGame: db.prepare(`
       INSERT INTO games (
@@ -305,58 +386,92 @@ export function createOpenPlatform({ dbPath = ':memory:' } = {}) {
     ),
   };
 
-  function getOrCreateUser(deviceId, nickname) {
-    const existing = statements.userByDevice.get(deviceId);
-    if (existing) {
-      return { userId: Number(existing.id), nickname: existing.nickname };
+  function register(body) {
+    if (!isPlainObject(body)) {
+      fail(400, 'INVALID_BODY', '请求体必须是 JSON 对象');
     }
+    const nickname = normalizeAccountNickname(body.nickname);
+    const password = normalizePassword(body.password);
+    const existing = statements.userByNickname.get(nickname);
+
+    if (existing) {
+      // 旧设备身份账号没有密码：允许首次注册时认领该昵称并设置密码。
+      if (existing.password_hash === '') {
+        const { salt, hash } = hashPassword(password);
+        statements.updatePassword.run(hash, salt, existing.id);
+        return {
+          userId: Number(existing.id),
+          nickname: existing.nickname,
+          claimed: true,
+        };
+      }
+      fail(409, 'NICKNAME_TAKEN', '这个昵称已经被使用');
+    }
+
+    const { salt, hash } = hashPassword(password);
     const info = statements.insertUser.run(
-      deviceId,
       nickname,
+      hash,
+      salt,
       new Date().toISOString(),
     );
-    return { userId: Number(info.lastInsertRowid), nickname };
+    return {
+      userId: Number(info.lastInsertRowid),
+      nickname,
+      claimed: false,
+    };
   }
 
   function login(body) {
     if (!isPlainObject(body)) {
       fail(400, 'INVALID_BODY', '请求体必须是 JSON 对象');
     }
-    const deviceId = normalizeDeviceId(body.deviceId, { required: true });
-    const nickname = normalizeNickname(body.nickname);
-    const existing = statements.userByDevice.get(deviceId);
-
-    if (existing) {
-      statements.updateNickname.run(nickname, existing.id);
-      return {
-        userId: Number(existing.id),
-        deviceId,
-        nickname,
-      };
+    const nickname = normalizeAccountNickname(body.nickname);
+    const password = normalizePassword(body.password, { forLogin: true });
+    const existing = statements.userByNickname.get(nickname);
+    if (
+      !existing ||
+      !passwordMatches(password, existing.password_salt, existing.password_hash)
+    ) {
+      fail(401, 'INVALID_CREDENTIALS', '昵称或密码不正确');
     }
-
-    const user = getOrCreateUser(deviceId, nickname);
-    return { userId: user.userId, deviceId, nickname };
+    return {
+      userId: Number(existing.id),
+      nickname: existing.nickname,
+    };
   }
 
   function submitReport(body) {
     const report = normalizeReport(body);
     const replayed = replayAndValidate(report);
 
-    const redUser = report.red.deviceId
-      ? getOrCreateUser(report.red.deviceId, report.red.nickname)
-      : null;
-    const blackUser = report.black.deviceId
-      ? getOrCreateUser(report.black.deviceId, report.black.nickname)
-      : null;
+    const redUser =
+      report.red.userId === null
+        ? null
+        : statements.userById.get(report.red.userId);
+    if (report.red.userId !== null && !redUser) {
+      fail(422, 'USER_NOT_FOUND', '红方账号不存在');
+    }
+    const blackUser =
+      report.black.userId === null
+        ? null
+        : statements.userById.get(report.black.userId);
+    if (report.black.userId !== null && !blackUser) {
+      fail(422, 'USER_NOT_FOUND', '黑方账号不存在');
+    }
+
+    const redUserId = redUser ? Number(redUser.id) : null;
+    const blackUserId = blackUser ? Number(blackUser.id) : null;
+    const redName = redUser?.nickname ?? report.red.nickname;
+    const blackName = blackUser?.nickname ?? report.black.nickname;
 
     const movesJson = JSON.stringify(replayed.moves);
     const existing = statements.gameById.get(report.gameId);
     if (existing) {
       const same =
         existing.mode === report.mode &&
-        (existing.red_user_id ?? null) === (redUser?.userId ?? null) &&
-        (existing.black_user_id ?? null) === (blackUser?.userId ?? null) &&
+        (existing.red_user_id ?? null) === redUserId &&
+        (existing.black_user_id ?? null) === blackUserId &&
         existing.status === replayed.result.status &&
         (existing.winner ?? null) === replayed.result.winner &&
         (existing.reason ?? null) === replayed.result.reason &&
@@ -379,10 +494,10 @@ export function createOpenPlatform({ dbPath = ':memory:' } = {}) {
       report.gameId,
       report.mode,
       report.difficulty,
-      redUser?.userId ?? null,
-      report.red.nickname,
-      blackUser?.userId ?? null,
-      report.black.nickname,
+      redUserId,
+      redName,
+      blackUserId,
+      blackName,
       replayed.result.status,
       replayed.result.winner,
       replayed.result.reason,
@@ -509,5 +624,5 @@ export function createOpenPlatform({ dbPath = ':memory:' } = {}) {
     db.close();
   }
 
-  return { login, submitReport, getGame, leaderboard, close };
+  return { register, login, submitReport, getGame, leaderboard, close };
 }
