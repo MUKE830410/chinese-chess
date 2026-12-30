@@ -680,6 +680,28 @@ h2 {
   font-size: 13px;
 }
 
+.leaderboard-tabs {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.leaderboard-tabs button {
+  flex: 1;
+}
+
+.leaderboard-tabs button.active {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+.leaderboard-tabs button.active:hover {
+  border-color: #7f2222;
+  background: #7f2222;
+  color: #fff;
+}
+
 .identity-row {
   display: flex;
   gap: 8px;
@@ -713,6 +735,10 @@ h2 {
 }
 
 .my-rank:empty {
+  display: none;
+}
+
+.my-rank[hidden] {
   display: none;
 }
 

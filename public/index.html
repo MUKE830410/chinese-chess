@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>中国象棋大作业</title>
-    <link rel="stylesheet" href="/styles.css?v=11" />
+    <link rel="stylesheet" href="/styles.css?v=12" />
   </head>
   <body>
     <header class="topbar">
@@ -110,6 +110,20 @@
             <button id="save-nickname" type="button">保存昵称</button>
           </div>
           <p id="identity-status" class="hint"></p>
+          <div class="leaderboard-tabs" role="tablist" aria-label="排行榜视图">
+            <button
+              id="leaderboard-tab-top"
+              type="button"
+              role="tab"
+              aria-selected="true"
+              class="active"
+            >
+              总排名
+            </button>
+            <button id="leaderboard-tab-me" type="button" role="tab" aria-selected="false">
+              我的排名
+            </button>
+          </div>
           <p id="my-rank" class="my-rank"></p>
           <ol id="leaderboard-list" class="leaderboard-list"></ol>
           <p id="leaderboard-status" class="hint"></p>
@@ -148,6 +162,6 @@
       </div>
     </div>
 
-    <script type="module" src="/app.js?v=11"></script>
+    <script type="module" src="/app.js?v=12"></script>
   </body>
 </html>

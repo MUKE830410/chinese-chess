@@ -99,7 +99,7 @@
 - `shared/game-report.js`：把终局棋局组装成上报记录（逐步着法 + 每步局面）
 - `shared/report-queue.js`：本地持久上报队列，失败自动重试
 - `public/report-store.js`：IndexedDB 持久存储（不可用时降级为内存）
-- 前端：自动生成稳定身份、保存昵称、对局结束自动上报、断网补传、排行榜面板
+- 前端：自动生成稳定身份、保存昵称、对局结束自动上报、断网补传、排行榜面板（可在「总排名」和「我的排名」之间切换）
 - `tests/open-platform.test.js`、`tests/report-queue.test.js`：上报、幂等、422、排行榜、重试
 - 接口与口径说明见 `docs/阶段4-上报与排行榜说明.md`
 

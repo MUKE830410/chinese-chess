@@ -62,6 +62,8 @@ const identityStatusEl = document.querySelector('#identity-status');
 const nicknameInputEl = document.querySelector('#nickname-input');
 const saveNicknameButton = document.querySelector('#save-nickname');
 const refreshLeaderboardButton = document.querySelector('#refresh-leaderboard');
+const leaderboardTopTab = document.querySelector('#leaderboard-tab-top');
+const leaderboardMeTab = document.querySelector('#leaderboard-tab-me');
 
 const squareButtons = Array(90).fill(null);
 
@@ -91,6 +93,8 @@ let currentGameId = null;
 let gameStartedAt = null;
 let pendingReports = 0;
 let leaderboardRequestId = 0;
+let leaderboardData = null;
+let leaderboardView = 'top';
 
 function isReviewing() {
   return reviewIndex !== null;
@@ -295,41 +299,66 @@ function setupReportQueue() {
   });
 }
 
-function renderLeaderboard(data) {
-  leaderboardListEl.replaceChildren();
+function createLeaderboardRow(row) {
+  const item = document.createElement('li');
+  const isMe =
+    identity?.userId !== null &&
+    identity?.userId !== undefined &&
+    row.userId === identity.userId;
+  item.className = `leaderboard-row${isMe ? ' me' : ''}`;
+
+  const rank = document.createElement('span');
+  rank.className = 'leaderboard-rank';
+  rank.textContent =
+    row.rank === null || row.rank === undefined ? '—' : String(row.rank);
+
+  const name = document.createElement('span');
+  name.className = 'leaderboard-name';
+  name.textContent = row.nickname;
+
+  const record = document.createElement('span');
+  record.className = 'leaderboard-record';
+  record.textContent = `胜 ${row.wins} · 负 ${row.losses} · 和 ${row.draws}`;
+
+  item.append(rank, name, record);
+  return item;
+}
+
+function showLeaderboardEmpty(text) {
+  const empty = document.createElement('li');
+  empty.className = 'leaderboard-empty';
+  empty.textContent = text;
+  leaderboardListEl.append(empty);
+}
+
+function renderLeaderboardView() {
+  if (!leaderboardData) return;
+  const data = leaderboardData;
   const top = Array.isArray(data.top) ? data.top : [];
+  const isTopView = leaderboardView === 'top';
 
-  if (top.length === 0) {
-    const empty = document.createElement('li');
-    empty.className = 'leaderboard-empty';
-    empty.textContent = '还没有上报记录，下完一局再来看看。';
-    leaderboardListEl.append(empty);
-  } else {
-    for (const row of top) {
-      const item = document.createElement('li');
-      item.className = `leaderboard-row${
-        identity?.userId !== null && row.userId === identity?.userId ? ' me' : ''
-      }`;
+  leaderboardTopTab.classList.toggle('active', isTopView);
+  leaderboardMeTab.classList.toggle('active', !isTopView);
+  leaderboardTopTab.setAttribute('aria-selected', String(isTopView));
+  leaderboardMeTab.setAttribute('aria-selected', String(!isTopView));
 
-      const rank = document.createElement('span');
-      rank.className = 'leaderboard-rank';
-      rank.textContent = String(row.rank);
+  leaderboardListEl.replaceChildren();
+  myRankEl.hidden = isTopView;
 
-      const name = document.createElement('span');
-      name.className = 'leaderboard-name';
-      name.textContent = row.nickname;
-
-      const record = document.createElement('span');
-      record.className = 'leaderboard-record';
-      record.textContent = `胜 ${row.wins} · 负 ${row.losses} · 和 ${row.draws}`;
-
-      item.append(rank, name, record);
-      leaderboardListEl.append(item);
+  if (isTopView) {
+    if (top.length === 0) {
+      showLeaderboardEmpty('还没有上报记录，下完一局再来看看。');
+      return;
     }
+    for (const row of top) {
+      leaderboardListEl.append(createLeaderboardRow(row));
+    }
+    return;
   }
 
-  if (data.me) {
-    const { rank, wins, losses, draws } = data.me;
+  const me = data.me;
+  if (me) {
+    const { rank, wins, losses, draws } = me;
     myRankEl.textContent =
       rank === null
         ? `我的排名：暂未上榜 · 胜 ${wins} 负 ${losses} 和 ${draws}`
@@ -338,6 +367,44 @@ function renderLeaderboard(data) {
     myRankEl.textContent = identity?.userId
       ? '我的排名：完成一局后显示'
       : '我的排名：联网并登录后显示';
+  }
+
+  if (!me) {
+    showLeaderboardEmpty('完成一局并成功上报后，这里会显示你的排名。');
+    return;
+  }
+
+  if (me.rank === null || me.rank === undefined) {
+    leaderboardListEl.append(createLeaderboardRow(me));
+    return;
+  }
+
+  const myIndex = top.findIndex((row) => row.rank === me.rank);
+  if (myIndex === -1) {
+    // 排名在 50 名之外时，接口只返回 me，单独显示自己。
+    leaderboardListEl.append(createLeaderboardRow(me));
+    return;
+  }
+
+  const start = Math.max(0, myIndex - 2);
+  const end = Math.min(top.length, myIndex + 3);
+  for (const row of top.slice(start, end)) {
+    leaderboardListEl.append(createLeaderboardRow(row));
+  }
+}
+
+function renderLeaderboard(data) {
+  leaderboardData = data;
+  renderLeaderboardView();
+}
+
+function setLeaderboardView(view) {
+  if (leaderboardView === view) return;
+  leaderboardView = view;
+  if (leaderboardData) {
+    renderLeaderboardView();
+  } else {
+    refreshLeaderboard();
   }
 }
 
@@ -1362,6 +1429,8 @@ confirmModalEl.addEventListener('click', (event) => {
 });
 saveNicknameButton.addEventListener('click', handleSaveNickname);
 refreshLeaderboardButton.addEventListener('click', refreshLeaderboard);
+leaderboardTopTab.addEventListener('click', () => setLeaderboardView('top'));
+leaderboardMeTab.addEventListener('click', () => setLeaderboardView('me'));
 nicknameInputEl.addEventListener('keydown', (event) => {
   if (event.key === 'Enter') {
     event.preventDefault();
