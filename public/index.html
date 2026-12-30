@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>中国象棋大作业</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="hero">
+        <p class="eyebrow">中国象棋大作业</p>
+        <h1>阶段 0：骨架已跑通</h1>
+        <p class="lead">
+          这是最小可运行版本。接下来会在这里加入棋盘、对局、人机 AI、联机、评审和排行榜。
+        </p>
+      </header>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>服务状态</h2>
+          <button id="check" type="button">重新检查</button>
+        </div>
+        <p id="health" class="status" data-state="loading">正在检查 /healthz ...</p>
+      </section>
+
+      <section class="card">
+        <h2>阶段 0 验收点</h2>
+        <ul class="checklist">
+          <li>首页可以打开</li>
+          <li><code>/healthz</code> 返回 <code>{"status":"ok"}</code></li>
+          <li><code>npm test</code> 全部通过</li>
+        </ul>
+      </section>
+    </main>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
