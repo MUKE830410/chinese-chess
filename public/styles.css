@@ -83,9 +83,9 @@ button.danger {
 
 .topbar-actions {
   display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
   gap: 10px;
 }
 
@@ -971,6 +971,7 @@ h2 {
 
   .topbar-actions {
     width: 100%;
+    align-items: flex-start;
     justify-content: flex-start;
   }
 
