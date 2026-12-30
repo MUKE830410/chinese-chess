@@ -301,7 +301,7 @@ function renderBoard() {
       const color = pieceColor(piece);
       const label = PIECE_LABELS[color][pieceType(piece)] ?? piece;
       const span = document.createElement('span');
-      span.className = `piece ${color}`;
+      span.className = `piece ${color === 'w' ? 'red' : 'black'}`;
       span.textContent = label;
       button.append(span);
       button.setAttribute(
