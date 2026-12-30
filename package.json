@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node server/index.js",
-    "test": "node --test --test-isolation=none tests",
+    "test": "node --test --test-isolation=none \"tests/*.test.js\"",
     "test:rules": "node tools/rule-self-test.js",
     "test:ai": "node tools/ai-self-test.js",
     "crosscheck": "node tools/crosscheck.mjs",

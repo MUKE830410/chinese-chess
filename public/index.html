@@ -4,13 +4,16 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>中国象棋大作业</title>
-    <link rel="stylesheet" href="/styles.css?v=4" />
+    <link rel="stylesheet" href="/styles.css?v=11" />
   </head>
   <body>
     <header class="topbar">
-      <div>
-        <p class="eyebrow">中国象棋大作业</p>
-        <h1>中国象棋</h1>
+      <div class="brand">
+        <div>
+          <p class="eyebrow">中国象棋大作业</p>
+          <h1>中国象棋</h1>
+        </div>
+        <span class="brand-seal" aria-hidden="true">弈</span>
       </div>
       <div id="mode-pill" class="mode-pill">本地双人</div>
     </header>
@@ -18,6 +21,7 @@
     <main class="game-layout">
       <section class="board-panel">
         <div class="board-toolbar">
+          <button id="start-game" type="button">开始</button>
           <button id="new-game" type="button">新局</button>
           <button id="restart-game" type="button">重开</button>
           <button id="undo-move" type="button" hidden>悔棋</button>
@@ -29,7 +33,6 @@
         </div>
 
         <div class="board-footer">
-          <p id="message" class="message" role="status" aria-live="polite"></p>
           <div id="review-bar" class="review-bar" hidden>
             <span>只读回看中，计时暂停</span>
             <button id="back-to-live" type="button">返回当前局面</button>
@@ -90,8 +93,31 @@
           </div>
           <ol id="move-list" class="move-list"></ol>
         </section>
+
+        <section class="panel leaderboard-panel">
+          <div class="panel-head">
+            <h2>排行榜</h2>
+            <button id="refresh-leaderboard" type="button">刷新</button>
+          </div>
+          <div class="identity-row">
+            <input
+              id="nickname-input"
+              type="text"
+              maxlength="20"
+              placeholder="输入昵称"
+              aria-label="昵称"
+            />
+            <button id="save-nickname" type="button">保存昵称</button>
+          </div>
+          <p id="identity-status" class="hint"></p>
+          <p id="my-rank" class="my-rank"></p>
+          <ol id="leaderboard-list" class="leaderboard-list"></ol>
+          <p id="leaderboard-status" class="hint"></p>
+        </section>
       </aside>
     </main>
+
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
     <div id="result-modal" class="modal" hidden>
       <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="result-title">
@@ -105,6 +131,23 @@
       </div>
     </div>
 
-    <script type="module" src="/app.js?v=4"></script>
+    <div id="confirm-modal" class="modal confirm-modal" hidden>
+      <div
+        class="modal-card confirm-card"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="confirm-title"
+        aria-describedby="confirm-text"
+      >
+        <h2 id="confirm-title">确认认输</h2>
+        <p id="confirm-text" class="confirm-text"></p>
+        <div class="modal-actions">
+          <button id="confirm-cancel" type="button">继续对局</button>
+          <button id="confirm-ok" type="button">认输</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/app.js?v=11"></script>
   </body>
 </html>

@@ -6,6 +6,12 @@ import {
   squareToCoord,
 } from '/shared/rules.js';
 import { DIFFICULTY_LEVELS, findBestMove } from '/shared/engine.js';
+import { buildGameReport } from '/shared/game-report.js';
+import { createReportQueue } from '/shared/report-queue.js';
+import {
+  createIndexedDbReportStore,
+  createMemoryReportStore,
+} from '/report-store.js';
 
 const TIME_CONTROL_SECONDS = 10 * 60;
 const LOW_TIME_SECONDS = 30;
@@ -17,9 +23,10 @@ const PIECE_LABELS = {
 };
 
 const boardEl = document.querySelector('#board');
-const messageEl = document.querySelector('#message');
+const toastEl = document.querySelector('#toast');
 const reviewBarEl = document.querySelector('#review-bar');
 const backToLiveButton = document.querySelector('#back-to-live');
+const startGameButton = document.querySelector('#start-game');
 const newGameButton = document.querySelector('#new-game');
 const restartGameButton = document.querySelector('#restart-game');
 const undoMoveButton = document.querySelector('#undo-move');
@@ -43,6 +50,18 @@ const resultTextEl = document.querySelector('#result-text');
 const resultReasonEl = document.querySelector('#result-reason');
 const resultCloseButton = document.querySelector('#result-close');
 const resultNewButton = document.querySelector('#result-new');
+const confirmModalEl = document.querySelector('#confirm-modal');
+const confirmTitleEl = document.querySelector('#confirm-title');
+const confirmTextEl = document.querySelector('#confirm-text');
+const confirmOkButton = document.querySelector('#confirm-ok');
+const confirmCancelButton = document.querySelector('#confirm-cancel');
+const leaderboardListEl = document.querySelector('#leaderboard-list');
+const myRankEl = document.querySelector('#my-rank');
+const leaderboardStatusEl = document.querySelector('#leaderboard-status');
+const identityStatusEl = document.querySelector('#identity-status');
+const nicknameInputEl = document.querySelector('#nickname-input');
+const saveNicknameButton = document.querySelector('#save-nickname');
+const refreshLeaderboardButton = document.querySelector('#refresh-leaderboard');
 
 const squareButtons = Array(90).fill(null);
 
@@ -55,6 +74,7 @@ let clocks = { w: TIME_CONTROL_SECONDS, b: TIME_CONTROL_SECONDS };
 let clockStarted = false;
 let lastTick = 0;
 let resultShown = false;
+let gameStarted = false;
 let mode = 'local';
 let difficulty = 'medium';
 let humanSide = 'w';
@@ -63,6 +83,14 @@ let aiThinking = false;
 let aiTimeoutId = null;
 let aiToken = 0;
 let aiInfo = '';
+let toastTimer = null;
+let confirmResolver = null;
+let identity = null;
+let reportQueue = null;
+let currentGameId = null;
+let gameStartedAt = null;
+let pendingReports = 0;
+let leaderboardRequestId = 0;
 
 function isReviewing() {
   return reviewIndex !== null;
@@ -97,6 +125,281 @@ function cancelAiThinking() {
     aiTimeoutId = null;
   }
   aiThinking = false;
+}
+
+// ── 身份、上报队列与排行榜 ─────────────────────────
+
+const IDENTITY_STORAGE_KEY = 'xiangqi.identity';
+
+function createId() {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  return `id-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function persistIdentity() {
+  try {
+    localStorage.setItem(IDENTITY_STORAGE_KEY, JSON.stringify(identity));
+  } catch {
+    // 隐私模式或存储被禁用时，身份只在当前页面生命周期内有效。
+  }
+}
+
+function loadStoredIdentity() {
+  let stored = null;
+  try {
+    stored = JSON.parse(localStorage.getItem(IDENTITY_STORAGE_KEY) ?? 'null');
+  } catch {
+    stored = null;
+  }
+  const deviceId =
+    typeof stored?.deviceId === 'string' && stored.deviceId.length >= 8
+      ? stored.deviceId
+      : createId();
+  const nickname =
+    typeof stored?.nickname === 'string' && stored.nickname.trim() !== ''
+      ? stored.nickname.trim().slice(0, 20)
+      : `棋手${deviceId.slice(0, 4).toUpperCase()}`;
+  identity = {
+    deviceId,
+    userId: stored?.userId ?? null,
+    nickname,
+  };
+  persistIdentity();
+}
+
+function updateIdentityStatus(message = '') {
+  if (!identity || !identityStatusEl) return;
+  const text =
+    message ||
+    (identity.userId
+      ? `当前身份：${identity.nickname}`
+      : `当前身份：${identity.nickname}（离线）`);
+  const pending = pendingReports > 0 ? ` · 待补传 ${pendingReports} 局` : '';
+  identityStatusEl.textContent = `${text}${pending}`;
+}
+
+async function loginIdentity() {
+  if (!identity) return false;
+  try {
+    const response = await fetch('/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        deviceId: identity.deviceId,
+        nickname: identity.nickname,
+      }),
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    identity.userId = data.userId ?? identity.userId;
+    if (typeof data.nickname === 'string' && data.nickname.trim() !== '') {
+      identity.nickname = data.nickname.trim();
+    }
+    persistIdentity();
+    updateIdentityStatus();
+    return true;
+  } catch {
+    updateIdentityStatus('网络不可用，当前使用本地身份');
+    return false;
+  }
+}
+
+async function sendReport(report) {
+  let response;
+  try {
+    response = await fetch('/api/reports', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(report),
+    });
+  } catch (error) {
+    return { ok: false, retryable: true, error: error.message };
+  }
+
+  if (response.ok) return { ok: true };
+
+  let payload = null;
+  try {
+    payload = await response.json();
+  } catch {
+    payload = null;
+  }
+  return {
+    ok: false,
+    retryable:
+      response.status === 408 || response.status === 429 || response.status >= 500,
+    status: response.status,
+    error: payload?.error ?? `HTTP_${response.status}`,
+  };
+}
+
+function createReportForCurrentGame() {
+  const human = identity
+    ? { deviceId: identity.deviceId, nickname: identity.nickname }
+    : { nickname: '棋手' };
+  let red;
+  let black;
+
+  if (isAiMode()) {
+    const ai = { nickname: `电脑（${DIFFICULTY_LEVELS[difficulty].label}）` };
+    if (humanSide === 'w') {
+      red = human;
+      black = ai;
+    } else {
+      red = ai;
+      black = human;
+    }
+  } else {
+    red = human;
+    black = { nickname: '本地对手' };
+  }
+
+  return buildGameReport({
+    gameId: currentGameId,
+    mode: isAiMode() ? 'ai' : 'local',
+    difficulty: isAiMode() ? difficulty : null,
+    red,
+    black,
+    game,
+    result: lastStatus,
+    startedAt: gameStartedAt,
+    review: null,
+  });
+}
+
+function reportFinishedGame() {
+  if (!currentGameId || !reportQueue) return;
+  const report = createReportForCurrentGame();
+  reportQueue.enqueue(report).catch((error) => {
+    console.error('对局上报入队失败', error);
+  });
+}
+
+function setupReportQueue() {
+  const store =
+    typeof indexedDB === 'undefined'
+      ? createMemoryReportStore()
+      : createIndexedDbReportStore();
+  reportQueue = createReportQueue({
+    store,
+    send: sendReport,
+    retryDelayMs: 5000,
+    onChange: ({ pending, sent }) => {
+      pendingReports = pending;
+      updateIdentityStatus();
+      if (sent > 0) refreshLeaderboard();
+    },
+  });
+  reportQueue.start().catch((error) => {
+    console.error('本地补传队列启动失败', error);
+  });
+}
+
+function renderLeaderboard(data) {
+  leaderboardListEl.replaceChildren();
+  const top = Array.isArray(data.top) ? data.top : [];
+
+  if (top.length === 0) {
+    const empty = document.createElement('li');
+    empty.className = 'leaderboard-empty';
+    empty.textContent = '还没有上报记录，下完一局再来看看。';
+    leaderboardListEl.append(empty);
+  } else {
+    for (const row of top) {
+      const item = document.createElement('li');
+      item.className = `leaderboard-row${
+        identity?.userId !== null && row.userId === identity?.userId ? ' me' : ''
+      }`;
+
+      const rank = document.createElement('span');
+      rank.className = 'leaderboard-rank';
+      rank.textContent = String(row.rank);
+
+      const name = document.createElement('span');
+      name.className = 'leaderboard-name';
+      name.textContent = row.nickname;
+
+      const record = document.createElement('span');
+      record.className = 'leaderboard-record';
+      record.textContent = `胜 ${row.wins} · 负 ${row.losses} · 和 ${row.draws}`;
+
+      item.append(rank, name, record);
+      leaderboardListEl.append(item);
+    }
+  }
+
+  if (data.me) {
+    const { rank, wins, losses, draws } = data.me;
+    myRankEl.textContent =
+      rank === null
+        ? `我的排名：暂未上榜 · 胜 ${wins} 负 ${losses} 和 ${draws}`
+        : `我的排名：第 ${rank} 名 · 胜 ${wins} 负 ${losses} 和 ${draws}`;
+  } else {
+    myRankEl.textContent = identity?.userId
+      ? '我的排名：完成一局后显示'
+      : '我的排名：联网并登录后显示';
+  }
+}
+
+async function refreshLeaderboard() {
+  if (!identity) return;
+  const requestId = ++leaderboardRequestId;
+  leaderboardStatusEl.textContent = '正在加载排行榜…';
+
+  const params = new URLSearchParams();
+  params.set('limit', '50');
+  if (identity.userId !== null) params.set('userId', String(identity.userId));
+
+  try {
+    const response = await fetch(`/api/leaderboard?${params.toString()}`);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    if (requestId !== leaderboardRequestId) return;
+    renderLeaderboard(data);
+    leaderboardStatusEl.textContent = `更新于 ${new Date(
+      data.generatedAt,
+    ).toLocaleTimeString()}`;
+  } catch {
+    if (requestId !== leaderboardRequestId) return;
+    leaderboardStatusEl.textContent = '排行榜加载失败，请检查网络后点「刷新」。';
+  }
+}
+
+async function handleSaveNickname() {
+  if (!identity) return;
+  const nickname = nicknameInputEl.value.trim();
+  if (nickname === '') {
+    setMessage('昵称不能为空。');
+    return;
+  }
+  if (nickname.length > 20) {
+    setMessage('昵称不能超过 20 个字符。');
+    return;
+  }
+
+  identity.nickname = nickname;
+  persistIdentity();
+  const ok = await loginIdentity();
+  if (ok) {
+    setMessage('昵称已保存。');
+    await refreshLeaderboard();
+  } else {
+    setMessage('网络不可用，昵称已保存在本地，联网后会自动同步。');
+  }
+}
+
+function handleOnline() {
+  updateIdentityStatus('网络已恢复，正在同步…');
+  loginIdentity().then(() => {
+    reportQueue?.flush().catch((error) => {
+      console.error('网络恢复后补传失败', error);
+    });
+    refreshLeaderboard();
+  });
+}
+
+function handleOffline() {
+  updateIdentityStatus('当前离线，对局会先保存在本地');
 }
 
 function squarePosition(square) {
@@ -313,7 +616,7 @@ function describeStatus(status, turn, reviewing) {
 function renderBoard() {
   const state = displayedState();
   const reviewing = isReviewing();
-  const readonly = reviewing || (isAiMode() && aiThinking);
+  const readonly = reviewing || !gameStarted || (isAiMode() && aiThinking);
   const lastMove = reviewing
     ? reviewIndex > 0
       ? game.moveHistory[reviewIndex - 1]
@@ -370,6 +673,13 @@ function renderBoard() {
 }
 
 function renderStatus() {
+  if (!gameStarted && lastStatus.status === 'playing') {
+    statusChipEl.textContent = '等待开始';
+    statusChipEl.className = 'status-chip turn';
+    statusDetailEl.textContent = '点击棋盘上方的「开始」按钮开始对局。';
+    return;
+  }
+
   if (isAiMode() && aiThinking && lastStatus.status === 'playing') {
     statusChipEl.textContent = '电脑思考中';
     statusChipEl.className = 'status-chip turn';
@@ -450,6 +760,7 @@ function renderControls() {
   modeLocalButton.classList.toggle('active', !aiMode);
   modeAiButton.classList.toggle('active', aiMode);
   aiOptionsEl.hidden = !aiMode;
+  startGameButton.hidden = gameStarted;
   undoMoveButton.hidden = !aiMode;
 
   modePillEl.textContent = aiMode
@@ -461,8 +772,11 @@ function renderControls() {
 
   undoMoveButton.disabled =
     !aiMode ||
+    !gameStarted ||
     lastStatus.status !== 'playing' ||
     humanMoveCount() === 0;
+
+  resignGameButton.disabled = !gameStarted || lastStatus.status !== 'playing';
 
   aiInfoEl.textContent = aiInfo;
 }
@@ -477,7 +791,32 @@ function renderAll() {
 }
 
 function setMessage(text) {
-  messageEl.textContent = text;
+  if (toastTimer !== null) {
+    window.clearTimeout(toastTimer);
+    toastTimer = null;
+  }
+
+  if (!text) {
+    toastEl.classList.remove('show');
+    toastEl.hidden = true;
+    return;
+  }
+
+  toastEl.textContent = text;
+  toastEl.hidden = false;
+  toastEl.classList.remove('show');
+  // 重新触发过渡，避免连续提示时动画不更新。
+  void toastEl.offsetWidth;
+  toastEl.classList.add('show');
+
+  // 停留 1.5 秒后淡出，淡出动画结束后再隐藏。
+  toastTimer = window.setTimeout(() => {
+    toastEl.classList.remove('show');
+    toastTimer = window.setTimeout(() => {
+      toastEl.hidden = true;
+      toastTimer = null;
+    }, 400);
+  }, 1500);
 }
 
 function showResultIfNeeded() {
@@ -489,10 +828,36 @@ function showResultIfNeeded() {
   resultReasonEl.textContent = info.resultReason;
   resultModalEl.hidden = false;
   resultCloseButton.focus();
+  reportFinishedGame();
 }
 
 function hideResult() {
   resultModalEl.hidden = true;
+}
+
+function showConfirm({ title, text, confirmLabel = '确定', cancelLabel = '取消' }) {
+  if (confirmResolver) return Promise.resolve(false);
+
+  return new Promise((resolve) => {
+    confirmResolver = resolve;
+    confirmTitleEl.textContent = title;
+    confirmTextEl.textContent = text;
+    confirmOkButton.textContent = confirmLabel;
+    confirmCancelButton.textContent = cancelLabel;
+    confirmModalEl.hidden = false;
+    confirmOkButton.focus();
+  });
+}
+
+function closeConfirm(result) {
+  if (!confirmResolver) return;
+
+  const resolve = confirmResolver;
+  confirmResolver = null;
+  confirmModalEl.hidden = true;
+  // 确认框打开期间计时暂停，关闭后从当前时刻继续。
+  lastTick = Date.now();
+  resolve(result);
 }
 
 function settleClock() {
@@ -540,9 +905,26 @@ function startNewGame() {
   clockStarted = false;
   lastTick = 0;
   resultShown = false;
+  gameStarted = false;
+  currentGameId = createId();
+  gameStartedAt = null;
   aiInfo = '';
 
   hideResult();
+  if (isAiMode()) {
+    aiSide = humanSide === 'w' ? 'b' : 'w';
+  }
+  setMessage('点击「开始」开始对局。');
+
+  renderAll();
+}
+
+function startGame() {
+  if (gameStarted) return;
+  if (lastStatus.status !== 'playing') return;
+
+  gameStarted = true;
+  gameStartedAt = new Date().toISOString();
   if (isAiMode()) {
     aiSide = humanSide === 'w' ? 'b' : 'w';
     setMessage(
@@ -559,7 +941,7 @@ function startNewGame() {
 }
 
 function scheduleAiMove() {
-  if (!isAiMode() || aiThinking || isReviewing()) return;
+  if (!gameStarted || !isAiMode() || aiThinking || isReviewing()) return;
   if (lastStatus.status !== 'playing') return;
   if (game.turn !== aiSide) return;
 
@@ -671,6 +1053,11 @@ function performMove(move) {
 }
 
 function handleSquareClick(square) {
+  if (!gameStarted) {
+    setMessage('请先点击「开始」开始对局。');
+    return;
+  }
+
   if (isReviewing()) {
     setMessage('正在回看历史局面，点击“返回当前局面”后才能继续走子。');
     return;
@@ -769,7 +1156,12 @@ function leaveReview() {
   scheduleAiMove();
 }
 
-function handleResign() {
+async function handleResign() {
+  if (!gameStarted) {
+    setMessage('请先点击「开始」开始对局。');
+    return;
+  }
+
   if (isReviewing()) {
     setMessage('请先返回当前局面再认输。');
     return;
@@ -787,9 +1179,23 @@ function handleResign() {
   const prompt = isAiMode()
     ? `确定你执${COLOR_NAMES[side]}认输吗？`
     : `确定${COLOR_NAMES[side]}认输吗？`;
-  if (!window.confirm(prompt)) return;
 
   cancelAiThinking();
+  renderAll();
+
+  const confirmed = await showConfirm({
+    title: '确认认输',
+    text: `${prompt}认输后本局立即结束。`,
+    confirmLabel: '认输',
+    cancelLabel: '继续对局',
+  });
+
+  if (!confirmed) {
+    renderAll();
+    scheduleAiMove();
+    return;
+  }
+
   game.resign(side);
   lastStatus = game.status();
   clockStarted = false;
@@ -921,7 +1327,9 @@ function handleRestart() {
 }
 
 function tick() {
-  if (!clockStarted || isReviewing() || lastStatus.status !== 'playing') return;
+  if (confirmResolver || !clockStarted || isReviewing() || lastStatus.status !== 'playing') {
+    return;
+  }
   settleClock();
 }
 
@@ -932,6 +1340,7 @@ moveListEl.addEventListener('click', (event) => {
   enterReview(Number(button.dataset.review));
 });
 
+startGameButton.addEventListener('click', startGame);
 newGameButton.addEventListener('click', startNewGame);
 restartGameButton.addEventListener('click', handleRestart);
 undoMoveButton.addEventListener('click', handleUndo);
@@ -946,7 +1355,30 @@ resultNewButton.addEventListener('click', () => {
   hideResult();
   startNewGame();
 });
+confirmOkButton.addEventListener('click', () => closeConfirm(true));
+confirmCancelButton.addEventListener('click', () => closeConfirm(false));
+confirmModalEl.addEventListener('click', (event) => {
+  if (event.target === confirmModalEl) closeConfirm(false);
+});
+saveNicknameButton.addEventListener('click', handleSaveNickname);
+refreshLeaderboardButton.addEventListener('click', refreshLeaderboard);
+nicknameInputEl.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    handleSaveNickname();
+  }
+});
+window.addEventListener('online', handleOnline);
+window.addEventListener('offline', handleOffline);
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && confirmResolver) closeConfirm(false);
+});
 
 buildBoard();
+loadStoredIdentity();
+nicknameInputEl.value = identity.nickname;
+updateIdentityStatus();
+setupReportQueue();
 startNewGame();
+loginIdentity().then(() => refreshLeaderboard());
 window.setInterval(tick, 200);
