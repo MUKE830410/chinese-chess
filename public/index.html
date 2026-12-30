@@ -7,32 +7,77 @@
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
-    <main class="shell">
-      <header class="hero">
+    <header class="topbar">
+      <div>
         <p class="eyebrow">中国象棋大作业</p>
-        <h1>阶段 0：骨架已跑通</h1>
-        <p class="lead">
-          这是最小可运行版本。接下来会在这里加入棋盘、对局、人机 AI、联机、评审和排行榜。
-        </p>
-      </header>
+        <h1>中国象棋</h1>
+      </div>
+      <div class="mode-pill">本地双人</div>
+    </header>
 
-      <section class="card">
-        <div class="card-head">
-          <h2>服务状态</h2>
-          <button id="check" type="button">重新检查</button>
+    <main class="game-layout">
+      <section class="board-panel">
+        <div class="board-toolbar">
+          <button id="new-game" type="button">新局</button>
+          <button id="restart-game" type="button">重开</button>
+          <button id="resign-game" type="button" class="danger">认输</button>
         </div>
-        <p id="health" class="status" data-state="loading">正在检查 /healthz ...</p>
+
+        <div class="board-wrap">
+          <div id="board" class="board" role="group" aria-label="中国象棋棋盘"></div>
+        </div>
+
+        <div class="board-footer">
+          <p id="message" class="message" role="status" aria-live="polite"></p>
+          <div id="review-bar" class="review-bar" hidden>
+            <span>只读回看中，计时暂停</span>
+            <button id="back-to-live" type="button">返回当前局面</button>
+          </div>
+        </div>
       </section>
 
-      <section class="card">
-        <h2>阶段 0 验收点</h2>
-        <ul class="checklist">
-          <li>首页可以打开</li>
-          <li><code>/healthz</code> 返回 <code>{"status":"ok"}</code></li>
-          <li><code>npm test</code> 全部通过</li>
-        </ul>
-      </section>
+      <aside class="side-panel">
+        <section class="panel status-panel">
+          <div class="panel-head">
+            <h2>对局状态</h2>
+            <span id="status-chip" class="status-chip">红方走棋</span>
+          </div>
+          <p id="status-detail" class="status-detail"></p>
+
+          <div class="clocks">
+            <div id="clock-w" class="clock">
+              <span class="clock-label">红方</span>
+              <span id="time-w" class="clock-time">10:00</span>
+            </div>
+            <div id="clock-b" class="clock">
+              <span class="clock-label">黑方</span>
+              <span id="time-b" class="clock-time">10:00</span>
+            </div>
+          </div>
+          <p class="hint">每方 10 分钟包干；剩余不足 30 秒高亮。</p>
+        </section>
+
+        <section class="panel moves-panel">
+          <div class="panel-head">
+            <h2>着法</h2>
+            <span class="hint">点击可回看</span>
+          </div>
+          <ol id="move-list" class="move-list"></ol>
+        </section>
+      </aside>
     </main>
+
+    <div id="result-modal" class="modal" hidden>
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="result-title">
+        <h2 id="result-title">对局结束</h2>
+        <p id="result-text" class="result-text"></p>
+        <p id="result-reason" class="result-reason"></p>
+        <div class="modal-actions">
+          <button id="result-close" type="button">查看棋盘</button>
+          <button id="result-new" type="button">再来一局</button>
+        </div>
+      </div>
+    </div>
 
     <script type="module" src="/app.js"></script>
   </body>

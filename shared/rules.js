@@ -533,6 +533,7 @@ export class Game {
     this.positionKeys = [positionKey(this.state)];
     this.positionCounts = new Map([[this.positionKeys[0], 1]]);
     this.result = null;
+    this.statusHistory = [this.status()];
     return this;
   }
 
@@ -634,7 +635,9 @@ export class Game {
     this.positionKeys.push(key);
     this.positionCounts.set(key, (this.positionCounts.get(key) ?? 0) + 1);
 
-    return { move, status: this.status() };
+    const status = this.status();
+    this.statusHistory.push(status);
+    return { move, status };
   }
 
   resign(color) {

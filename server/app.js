@@ -4,6 +4,7 @@ import express from 'express';
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.resolve(currentDir, '..', 'public');
+const sharedDir = path.resolve(currentDir, '..', 'shared');
 
 /**
  * 创建 Express 应用。
@@ -22,6 +23,8 @@ export function createApp() {
     });
   });
 
+  // 浏览器和 Node 共用 shared/rules.js。
+  app.use('/shared', express.static(sharedDir));
   app.use(express.static(publicDir));
 
   app.use((req, res) => {

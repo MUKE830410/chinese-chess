@@ -119,6 +119,7 @@ test('走子会切换行棋方并记录历史', () => {
   assert.equal(game.turn, 'b');
   assert.equal(game.moveHistory.length, 1);
   assert.equal(game.stateHistory.length, 2);
+  assert.equal(game.statusHistory.length, 2);
   assert.throws(() => game.move('a0a9'), /非法着法/);
   assert.equal(game.moveHistory.length, 1);
 });

@@ -33,6 +33,16 @@ test('GET / 返回首页 HTML', async () => {
 
   const html = await response.text();
   assert.match(html, /中国象棋大作业/);
+  assert.match(html, /id="board"/);
+});
+
+test('GET /shared/rules.js 返回浏览器可用的规则模块', async () => {
+  const response = await fetch(`${baseUrl}/shared/rules.js`);
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type') ?? '', /javascript/);
+
+  const source = await response.text();
+  assert.match(source, /export class Game/);
 });
 
 test('未知路径返回 404 JSON', async () => {
